@@ -9,6 +9,10 @@ import { authenticatedFetch } from '@/lib/points/client';
 
 const WHISPER_URL = process.env.NEXT_PUBLIC_WHISPER_URL || 'https://whisper.3speak.tv';
 const EXT: Record<string, string> = { 'audio/webm': 'webm', 'audio/ogg': 'ogg', 'audio/mp4': 'm4a' };
+/** Per attempt, covering upload, queue, processing and reading the body. A
+ *  45 s piece normally takes 5–15 s; a stuck request must not hold back every
+ *  later piece (they're delivered in order) or leave the pill on "Writing…". */
+const REQUEST_TIMEOUT_MS = 90_000;
 
 /** Names and jargon the model should spell correctly. */
 export const WHISPER_VOCAB = 'Snapie, Hive, HBD, Hive Power, 3Speak, PeakD, Ecency, Keychain, upvote, reblog';
@@ -80,12 +84,24 @@ export async function transcribe(
     if (language) form.append('language', language);
     if (prompt) form.append('prompt', prompt);
 
-    const res = await fetch(`${WHISPER_URL}/v1/audio/transcriptions`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${await getToken(username)}` },
-      body: form,
-    });
-    if (res.ok) return ((await res.json()).text ?? '').trim();
+    const token = await getToken(username);
+    const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    let res: Response;
+    try {
+      res = await fetch(`${WHISPER_URL}/v1/audio/transcriptions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${token}` },
+        body: form,
+        signal,
+      });
+      // The signal also aborts a body read that stalls.
+      if (res.ok) return ((await res.json()).text ?? '').trim();
+    } catch (e) {
+      if (e instanceof DOMException && (e.name === 'TimeoutError' || e.name === 'AbortError')) {
+        throw new WhisperError('Whisper took too long. Try a shorter recording.');
+      }
+      throw e;
+    }
 
     if (res.status === 401 && !tokenRetried) {
       tokenRetried = true;

@@ -31,7 +31,7 @@ import { getWordCount, getReadingTimeMinutes } from '@/lib/utils/readingStats';
 
 // SDK import for markdown editing utilities
 import { useEditorToolbar, ALL_COMMON_EMOJIS } from '@snapie/composer/react';
-import { insertEmoji, getSelectionFromTextarea, applyToTextarea } from '@snapie/composer';
+import { insertEmoji, getSelectionFromTextarea } from '@snapie/composer';
 import { useWhisper } from '@/hooks/useWhisper';
 import WhisperPill from '@/components/shared/WhisperPill';
 
@@ -272,24 +272,47 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
     // may have typed or moved the cursor since.
     const markdownRef = useRef(markdown);
     markdownRef.current = markdown;
+    //
+    // Each piece is written to the DOM (and markdownRef) right away: pieces
+    // can land back to back before React re-renders, and the next one must
+    // build on this one rather than on the last render's text. Never calls
+    // focus() — a writer who moved to the title field keeps typing there.
     const insertDictation = useCallback((text: string) => {
         const el = textareaRef.current;
         if (!el) {
             // Preview mode unmounts the textarea: append instead.
             const prev = markdownRef.current;
-            setMarkdown(prev + (prev && !/\s$/.test(prev) ? ' ' : '') + text + ' ');
+            const next = prev + (prev && !/\s$/.test(prev) ? ' ' : '') + text + ' ';
+            markdownRef.current = next;
+            setMarkdown(next);
             return;
         }
         const sel = getSelectionFromTextarea(el);
         const before = el.value.slice(0, sel.start);
         const piece = (before && !/\s$/.test(before) ? ' ' : '') + text + ' ';
-        applyToTextarea(el, insertEmoji(el.value, sel, piece), setMarkdown);
+        const { text: next, cursorPosition } = insertEmoji(el.value, sel, piece);
+        el.value = next;
+        el.setSelectionRange(cursorPosition, cursorPosition);
+        markdownRef.current = next;
+        setMarkdown(next);
+        // React's commit re-sets .value, which can reset the caret in some
+        // engines (see applyToTextarea) — put it back unless the writer has
+        // typed since.
+        requestAnimationFrame(() => {
+            if (el.value === next) el.setSelectionRange(cursorPosition, cursorPosition);
+        });
     }, [setMarkdown]);
     const whisper = useWhisper({
         username: user,
         onText: insertDictation,
         onError: (message) => toast({ title: 'Whisper', description: message, status: 'error', duration: 5000, isClosable: true }),
     });
+    // Preview hides the pill (and its Stop). Stop recording rather than keep
+    // listening invisibly; the last piece still arrives and is appended.
+    const { state: whisperState, stop: stopWhisper } = whisper;
+    useEffect(() => {
+        if (viewMode === 'preview' && whisperState === 'recording') stopWhisper();
+    }, [viewMode, whisperState, stopWhisper]);
 
     // Hashtag handlers.
     // Mobile virtual keyboards don't reliably fire a keydown with key === " "
@@ -1289,7 +1312,9 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 onClick={onSubmit}
                                 isLoading={isSubmitting}
                                 loadingText="Publishing..."
-                                isDisabled={isSubmitting || !title.trim() || !markdown.trim()}
+                                // Publishing mid-dictation would drop the last piece.
+                                isDisabled={isSubmitting || whisperState !== 'idle' || !title.trim() || !markdown.trim()}
+                                title={whisperState !== 'idle' ? 'Wait for Whisper to finish' : undefined}
                             >
                                 Publish Post
                             </Button>

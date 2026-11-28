@@ -43,6 +43,12 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
   const alive = useRef(true);
   const checkedStatus = useRef(false);
   const failed = useRef(false);
+  /** Set synchronously while the mic permission prompt is open, so a second
+   *  tap can't open a second stream. */
+  const starting = useRef(false);
+  /** Account a transcript belongs to — checked again when its text lands. */
+  const usernameRef = useRef(username);
+  usernameRef.current = username;
 
   // Latest callbacks without re-creating start/stop.
   const cb = useRef({ onText, onError });
@@ -65,6 +71,7 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
 
   const enqueue = useCallback((blob: Blob) => {
     if (!username) return;
+    const jobUser = username;
     pending.current++;
     if (!checkedStatus.current) {
       checkedStatus.current = true;
@@ -82,7 +89,9 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
     queue.current = queue.current.then(async () => {
       try {
         const text = await job;
-        if (alive.current && text) cb.current.onText(text);
+        // Dropped if the account changed while it was in flight: it must not
+        // land in a composer that now posts as someone else.
+        if (alive.current && text && usernameRef.current === jobUser) cb.current.onText(text);
       } catch (e) {
         // One message per session, not one per segment.
         if (alive.current && !failed.current) {
@@ -96,44 +105,70 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
     });
   }, [username, prompt, settle]);
 
-  /** Starts one recorder on the open stream; resolves with its audio on stop. */
-  const startSegment = useCallback(() => {
+  /** Ends the session after the recorder stopped or failed on its own (mic
+   *  unplugged, permission revoked, recorder refused to start). Text still in
+   *  flight is delivered; the pill settles to idle once it lands. */
+  const endSession = useCallback(() => {
+    recorderRef.current = null;
+    releaseMic();
+    if (pending.current > 0) setState('transcribing');
+    settle();
+  }, [releaseMic, settle]);
+
+  /** Starts one recorder on the open stream. False if it couldn't start. */
+  const startSegment = useCallback((): boolean => {
     const stream = streamRef.current;
-    if (!stream) return;
-    const mimeType = pickMimeType();
-    const rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
-    const chunks: Blob[] = [];
-    const startedAt = Date.now();
-    rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
-    rec.onstop = () => {
-      if (alive.current && Date.now() - startedAt >= MIN_SEGMENT_MS && chunks.length) {
-        enqueue(new Blob(chunks, { type: rec.mimeType }));
-      }
-      settle();
-    };
-    rec.start();
+    if (!stream) return false;
+    let rec: MediaRecorder;
+    try {
+      const mimeType = pickMimeType();
+      rec = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
+      const chunks: Blob[] = [];
+      const startedAt = Date.now();
+      rec.ondataavailable = (e) => { if (e.data.size) chunks.push(e.data); };
+      rec.onstop = () => {
+        if (alive.current && Date.now() - startedAt >= MIN_SEGMENT_MS && chunks.length) {
+          enqueue(new Blob(chunks, { type: rec.mimeType }));
+        }
+        // Still current means nobody asked it to stop: the track ended.
+        // (Rotation and stop() clear the ref before calling rec.stop().)
+        if (recorderRef.current === rec) endSession();
+        else settle();
+      };
+      rec.start();
+    } catch {
+      cb.current.onError?.("Whisper couldn't start recording.");
+      endSession();
+      return false;
+    }
     recorderRef.current = rec;
-  }, [enqueue, settle]);
+    return true;
+  }, [enqueue, settle, endSession]);
 
   // Must be called straight from a click: the mic prompt needs a user gesture.
   const start = useCallback(async () => {
-    if (recorderRef.current) return;
+    if (recorderRef.current || starting.current) return;
     if (!username) {
       cb.current.onError?.('Log in to use Whisper.');
       return;
     }
+    starting.current = true;
     warmWhisperToken(username);
+    let stream: MediaStream;
     try {
-      streamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch {
       cb.current.onError?.('Allow microphone access to use Whisper.');
       return;
+    } finally {
+      starting.current = false;
     }
-    if (!alive.current) return releaseMic();
+    streamRef.current = stream;
+    if (!alive.current || usernameRef.current !== username) return releaseMic();
     failed.current = false;
     checkedStatus.current = false;
     setHint(null);
-    startSegment();
+    if (!startSegment()) return;
     setState('recording');
     // A fresh recorder per piece: MediaRecorder timeslice chunks after the
     // first lack the container header and won't decode on their own.
@@ -142,7 +177,7 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
       if (!rec) return;
       recorderRef.current = null;
       rec.stop();
-      startSegment();
+      startSegment(); // on failure it reports and ends the session itself
     }, segmentMs);
   }, [username, segmentMs, startSegment, releaseMic]);
 
@@ -156,6 +191,13 @@ export function useWhisper({ username, onText, onError, segmentMs = 45_000, prom
     rec.addEventListener('stop', releaseMic, { once: true });
     rec.stop();
   }, [releaseMic]);
+
+  // Switching accounts mid-dictation stops the mic; text already in flight is
+  // dropped by the usernameRef check in enqueue.
+  useEffect(() => {
+    stop();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [username]);
 
   // Leaving the page mid-recording must turn the mic off and drop late text.
   useEffect(() => {

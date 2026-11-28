@@ -202,6 +202,9 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
         onError: (message) => toast({ title: 'Whisper', description: message, status: 'error', duration: 5000, isClosable: true }),
     });
     const showWhisper = whisper.supported && !!user && !isLoading;
+    // Posting mid-dictation would publish the body without its last piece
+    // (and then clear the text that arrives late).
+    const whisperBusy = whisper.state !== 'idle';
 
     const buttonText = post ? "Reply" : "Post";
     const hasVideo = selectedVideo !== null;
@@ -435,6 +438,8 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
             alert('You must be logged in to post.');
             return;
         }
+        // Covers Ctrl+Enter too, which skips the disabled button.
+        if (whisperBusy) return;
         
         let bodyText = postBodyRef.current?.value || '';
 
@@ -673,7 +678,8 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                     type="button"
                     className="feed-post-btn"
                     onClick={handleComment}
-                    disabled={isDisabled || Boolean(selectedVideo && !videoEmbedUrl)}
+                    disabled={isDisabled || whisperBusy || Boolean(selectedVideo && !videoEmbedUrl)}
+                    title={whisperBusy ? 'Wait for Whisper to finish' : undefined}
                 >
                     {isLoading ? <Spinner size="sm" /> : imagesStillUploading ? "Uploading..." : (!user ? "Log in to post" : buttonText)}
                 </button>

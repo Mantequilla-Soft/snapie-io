@@ -186,3 +186,20 @@ describe('MentionHighlightedTextarea insertion marker', () => {
     expect(getBackdrop(container).querySelector('[data-testid="insertion-marker"]')).toBeNull();
   });
 });
+
+describe('MentionHighlightedTextarea insertion marker inside a mention', () => {
+  it('sits at the real caret offset and keeps the mention one span', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const props = { ref, value: 'Hello @alice world', onChange: () => {} };
+    const { container, rerender } = render(createElement(MentionHighlightedTextarea, props));
+    act(() => ref.current!.setSelectionRange(9, 9)); // after "@al"
+    rerender(createElement(MentionHighlightedTextarea, { ...props, insertionMarker: 'writing' }));
+    const backdrop = getBackdrop(container);
+    const marker = backdrop.querySelector('[data-testid="insertion-marker"]')!;
+    const range = document.createRange();
+    range.setStart(backdrop, 0);
+    range.setEndBefore(marker);
+    expect(range.toString()).toBe('Hello @al');
+    expect(marker.parentElement!.textContent).toBe('@alice');
+  });
+});

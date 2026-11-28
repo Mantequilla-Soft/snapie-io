@@ -139,10 +139,12 @@ function renderSegments(
     const mention = match[0];
     const start = match.index;
     if (start > lastIndex) pushPlain(lastIndex, start);
-    // A caret inside a mention goes just before it — close enough, and keeps
-    // the colored span whole.
+    // A caret inside a mention: the marker goes inside the one colored span,
+    // at the real caret offset (it adds no width, so nothing shifts).
+    let content: React.ReactNode = mention;
     if (marker && !markerPlaced && marker.at >= start && marker.at < start + mention.length) {
-      nodes.push(<InsertionMarker key={key++} tone={marker.tone} />);
+      const k = marker.at - start;
+      content = [mention.slice(0, k), <InsertionMarker key="m" tone={marker.tone} />, mention.slice(k)];
       markerPlaced = true;
     }
 
@@ -162,7 +164,7 @@ function renderSegments(
         color={known === true ? 'primary' : known === false ? 'red.400' : undefined}
         textDecoration={known === false ? 'underline dotted' : undefined}
       >
-        {mention}
+        {content}
       </Text>
     );
     lastIndex = start + mention.length;

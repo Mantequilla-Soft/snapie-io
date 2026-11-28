@@ -53,3 +53,15 @@ describe('whisper client', () => {
     await expect(transcribe('alice', blob)).rejects.toThrow('Audio could not be decoded');
   });
 });
+
+describe('whisper client timeout', () => {
+  it('turns a stalled request into a readable error', async () => {
+    vi.spyOn(AbortSignal, 'timeout').mockReturnValue(AbortSignal.abort(new DOMException('t', 'TimeoutError')));
+    fetchMock.mockImplementation(async (_u: string, init: RequestInit) => {
+      init.signal?.throwIfAborted();
+      return json({ text: 'never' });
+    });
+    await expect(transcribe('alice', blob)).rejects.toThrow(/took too long/);
+    vi.restoreAllMocks();
+  });
+});
