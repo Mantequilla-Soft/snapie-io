@@ -31,6 +31,9 @@ import { getWordCount, getReadingTimeMinutes } from '@/lib/utils/readingStats';
 
 // SDK import for markdown editing utilities
 import { useEditorToolbar, ALL_COMMON_EMOJIS } from '@snapie/composer/react';
+import { insertEmoji, getSelectionFromTextarea, applyToTextarea } from '@snapie/composer';
+import { useWhisper } from '@/hooks/useWhisper';
+import WhisperPill from '@/components/shared/WhisperPill';
 
 // Preview Content Component with Spoiler Support
 type PreviewSegment =
@@ -263,6 +266,30 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
 
     // Use SDK toolbar hook for markdown editing
     const toolbar = useEditorToolbar(textareaRef, markdown, setMarkdown);
+
+    // Whisper (speech-to-text). Reads the live textarea rather than the
+    // `markdown` prop: text arrives seconds after the click, and the writer
+    // may have typed or moved the cursor since.
+    const markdownRef = useRef(markdown);
+    markdownRef.current = markdown;
+    const insertDictation = useCallback((text: string) => {
+        const el = textareaRef.current;
+        if (!el) {
+            // Preview mode unmounts the textarea: append instead.
+            const prev = markdownRef.current;
+            setMarkdown(prev + (prev && !/\s$/.test(prev) ? ' ' : '') + text + ' ');
+            return;
+        }
+        const sel = getSelectionFromTextarea(el);
+        const before = el.value.slice(0, sel.start);
+        const piece = (before && !/\s$/.test(before) ? ' ' : '') + text + ' ';
+        applyToTextarea(el, insertEmoji(el.value, sel, piece), setMarkdown);
+    }, [setMarkdown]);
+    const whisper = useWhisper({
+        username: user,
+        onText: insertDictation,
+        onError: (message) => toast({ title: 'Whisper', description: message, status: 'error', duration: 5000, isClosable: true }),
+    });
 
     // Hashtag handlers.
     // Mobile virtual keyboards don't reliably fire a keydown with key === " "
@@ -1001,7 +1028,7 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 onClick={() => setAudioRecorderOpen(true)}
                                 color="text"
                                 isDisabled={!!audioEmbedUrl}
-                                title="Record or upload audio"
+                                title="Attach audio: record or upload a clip"
                             />
                         </Box>
                         <Box {...getRootProps()} position="relative" flex="1">
@@ -1011,7 +1038,7 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 value={markdown}
                                 onChange={(e) => setMarkdown(e.target.value)}
                                 onPaste={handlePaste}
-                                placeholder="Write your markdown here... (or drag & drop images)"
+                                placeholder="Write your markdown here... (or drag & drop images, or Whisper it)"
                                 className="markdown-editor"
                                 wrapperProps={{ h: '100%' }}
                                 border="none"
@@ -1020,12 +1047,27 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 fontFamily="mono"
                                 fontSize="sm"
                                 p={4}
+                                // Room under the last line for the floating Whisper pill.
+                                pb={whisper.supported ? 20 : 4}
                                 bg="transparent"
                                 color="inherit"
                                 overflowY="auto"
                                 _focus={{ boxShadow: 'none' }}
                                 _placeholder={{ color: 'gray.500' }}
+                                insertionMarker={
+                                    whisper.state === 'recording' ? 'listening'
+                                        : whisper.state === 'transcribing' ? 'writing'
+                                            : null
+                                }
                             />
+                            {whisper.supported && (
+                                <WhisperPill
+                                    state={whisper.state}
+                                    hint={whisper.hint}
+                                    onStart={whisper.start}
+                                    onStop={whisper.stop}
+                                />
+                            )}
                             {isDragActive && (
                                 <Flex
                                     position="absolute"

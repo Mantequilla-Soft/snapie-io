@@ -163,3 +163,26 @@ describe('MentionHighlightedTextarea mention styling', () => {
     expect(mention.className).not.toBe(plain.className);
   });
 });
+
+describe('MentionHighlightedTextarea insertion marker', () => {
+  it('draws the marker at the caret without changing the backdrop text', () => {
+    const ref = createRef<HTMLTextAreaElement>();
+    const props = { ref, value: 'Hello @alice world', onChange: () => {} };
+    const { container, rerender } = render(createElement(MentionHighlightedTextarea, props));
+    act(() => ref.current!.setSelectionRange(5, 5));
+
+    rerender(createElement(MentionHighlightedTextarea, { ...props, insertionMarker: 'listening' }));
+    const backdrop = getBackdrop(container);
+    const marker = backdrop.querySelector('[data-testid="insertion-marker"]')!;
+    expect(marker).toBeTruthy();
+    expect(backdrop.textContent).toBe('Hello @alice world');
+    // Everything before the marker is exactly the text before the caret.
+    const range = document.createRange();
+    range.setStart(backdrop, 0);
+    range.setEndBefore(marker);
+    expect(range.toString()).toBe('Hello');
+
+    rerender(createElement(MentionHighlightedTextarea, { ...props, insertionMarker: null }));
+    expect(getBackdrop(container).querySelector('[data-testid="insertion-marker"]')).toBeNull();
+  });
+});
