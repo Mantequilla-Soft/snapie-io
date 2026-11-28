@@ -31,6 +31,9 @@ import { getWordCount, getReadingTimeMinutes } from '@/lib/utils/readingStats';
 
 // SDK import for markdown editing utilities
 import { useEditorToolbar, ALL_COMMON_EMOJIS } from '@snapie/composer/react';
+import { insertEmoji, getSelectionFromTextarea } from '@snapie/composer';
+import { useWhisper } from '@/hooks/useWhisper';
+import WhisperPill from '@/components/shared/WhisperPill';
 
 // Preview Content Component with Spoiler Support
 type PreviewSegment =
@@ -263,6 +266,53 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
 
     // Use SDK toolbar hook for markdown editing
     const toolbar = useEditorToolbar(textareaRef, markdown, setMarkdown);
+
+    // Whisper (speech-to-text). Reads the live textarea rather than the
+    // `markdown` prop: text arrives seconds after the click, and the writer
+    // may have typed or moved the cursor since.
+    const markdownRef = useRef(markdown);
+    markdownRef.current = markdown;
+    //
+    // Each piece is written to the DOM (and markdownRef) right away: pieces
+    // can land back to back before React re-renders, and the next one must
+    // build on this one rather than on the last render's text. Never calls
+    // focus() — a writer who moved to the title field keeps typing there.
+    const insertDictation = useCallback((text: string) => {
+        const el = textareaRef.current;
+        if (!el) {
+            // Preview mode unmounts the textarea: append instead.
+            const prev = markdownRef.current;
+            const next = prev + (prev && !/\s$/.test(prev) ? ' ' : '') + text + ' ';
+            markdownRef.current = next;
+            setMarkdown(next);
+            return;
+        }
+        const sel = getSelectionFromTextarea(el);
+        const before = el.value.slice(0, sel.start);
+        const piece = (before && !/\s$/.test(before) ? ' ' : '') + text + ' ';
+        const { text: next, cursorPosition } = insertEmoji(el.value, sel, piece);
+        el.value = next;
+        el.setSelectionRange(cursorPosition, cursorPosition);
+        markdownRef.current = next;
+        setMarkdown(next);
+        // React's commit re-sets .value, which can reset the caret in some
+        // engines (see applyToTextarea) — put it back unless the writer has
+        // typed since.
+        requestAnimationFrame(() => {
+            if (el.value === next) el.setSelectionRange(cursorPosition, cursorPosition);
+        });
+    }, [setMarkdown]);
+    const whisper = useWhisper({
+        username: user,
+        onText: insertDictation,
+        onError: (message) => toast({ title: 'Whisper', description: message, status: 'error', duration: 5000, isClosable: true }),
+    });
+    // Preview hides the pill (and its Stop). Stop recording rather than keep
+    // listening invisibly; the last piece still arrives and is appended.
+    const { state: whisperState, stop: stopWhisper } = whisper;
+    useEffect(() => {
+        if (viewMode === 'preview' && whisperState === 'recording') stopWhisper();
+    }, [viewMode, whisperState, stopWhisper]);
 
     // Hashtag handlers.
     // Mobile virtual keyboards don't reliably fire a keydown with key === " "
@@ -1001,7 +1051,7 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 onClick={() => setAudioRecorderOpen(true)}
                                 color="text"
                                 isDisabled={!!audioEmbedUrl}
-                                title="Record or upload audio"
+                                title="Attach audio: record or upload a clip"
                             />
                         </Box>
                         <Box {...getRootProps()} position="relative" flex="1">
@@ -1011,7 +1061,7 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 value={markdown}
                                 onChange={(e) => setMarkdown(e.target.value)}
                                 onPaste={handlePaste}
-                                placeholder="Write your markdown here... (or drag & drop images)"
+                                placeholder="Write your markdown here... (or drag & drop images, or Whisper it)"
                                 className="markdown-editor"
                                 wrapperProps={{ h: '100%' }}
                                 border="none"
@@ -1020,12 +1070,27 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 fontFamily="mono"
                                 fontSize="sm"
                                 p={4}
+                                // Room under the last line for the floating Whisper pill.
+                                pb={whisper.supported ? 20 : 4}
                                 bg="transparent"
                                 color="inherit"
                                 overflowY="auto"
                                 _focus={{ boxShadow: 'none' }}
                                 _placeholder={{ color: 'gray.500' }}
+                                insertionMarker={
+                                    whisper.state === 'recording' ? 'listening'
+                                        : whisper.state === 'transcribing' ? 'writing'
+                                            : null
+                                }
                             />
+                            {whisper.supported && (
+                                <WhisperPill
+                                    state={whisper.state}
+                                    hint={whisper.hint}
+                                    onStart={whisper.start}
+                                    onStop={whisper.stop}
+                                />
+                            )}
                             {isDragActive && (
                                 <Flex
                                     position="absolute"
@@ -1247,7 +1312,9 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                                 onClick={onSubmit}
                                 isLoading={isSubmitting}
                                 loadingText="Publishing..."
-                                isDisabled={isSubmitting || !title.trim() || !markdown.trim()}
+                                // Publishing mid-dictation would drop the last piece.
+                                isDisabled={isSubmitting || whisperState !== 'idle' || !title.trim() || !markdown.trim()}
+                                title={whisperState !== 'idle' ? 'Wait for Whisper to finish' : undefined}
                             >
                                 Publish Post
                             </Button>

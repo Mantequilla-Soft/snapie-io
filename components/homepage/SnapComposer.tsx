@@ -1,7 +1,9 @@
 import React, { useState, useRef, useEffect, forwardRef, useImperativeHandle } from 'react';
-import { Box, HStack, Image, IconButton, Wrap, Spinner, Progress, Text, VStack } from '@chakra-ui/react';
+import { Box, HStack, Image, IconButton, Wrap, Spinner, Progress, Text, VStack, useToast } from '@chakra-ui/react';
 import MentionHighlightedTextarea from '@/components/shared/MentionHighlightedTextarea';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
+import { useWhisper } from '@/hooks/useWhisper';
+import WhisperPill from '@/components/shared/WhisperPill';
 import GiphySelector from './GiphySelector';
 import ImageUploader from './ImageUploader';
 import AudioRecorder from './AudioRecorder';
@@ -178,6 +180,31 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
         el.focus();
         requestAnimationFrame(() => el.setSelectionRange(result.cursorPosition, result.cursorPosition));
     };
+
+    // Whisper (speech-to-text) — same insert path as emoji: the textarea is
+    // uncontrolled, so write .value and fire input for the overlay. Reads the
+    // live caret at arrival time, not at click time.
+    const toast = useToast();
+    const insertDictation = (text: string) => {
+        const el = postBodyRef.current;
+        if (!el) return;
+        const sel = getSelectionFromTextarea(el);
+        const before = el.value.slice(0, sel.start);
+        const piece = (before && !/\s$/.test(before) ? ' ' : '') + text + ' ';
+        const result = insertEmoji(el.value, sel, piece);
+        el.value = result.text;
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.setSelectionRange(result.cursorPosition, result.cursorPosition);
+    };
+    const whisper = useWhisper({
+        username: user,
+        onText: insertDictation,
+        onError: (message) => toast({ title: 'Whisper', description: message, status: 'error', duration: 5000, isClosable: true }),
+    });
+    const showWhisper = whisper.supported && !!user && !isLoading;
+    // Posting mid-dictation would publish the body without its last piece
+    // (and then clear the text that arrives late).
+    const whisperBusy = whisper.state !== 'idle';
 
     const buttonText = post ? "Reply" : "Post";
     const hasVideo = selectedVideo !== null;
@@ -411,6 +438,8 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
             alert('You must be logged in to post.');
             return;
         }
+        // Covers Ctrl+Enter too, which skips the disabled button.
+        if (whisperBusy) return;
         
         let bodyText = postBodyRef.current?.value || '';
 
@@ -536,13 +565,25 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
 
     return (
         <div className="feed-composer">
+            <Box position="relative" mb={3}>
             <MentionHighlightedTextarea
-                placeholder={!user ? "Please log in to post..." : "What's happening?"}
+                placeholder={!user ? "Please log in to post..." : post ? "Write your reply… or Whisper it" : "What's happening? Type it or Whisper it"}
                 bg="muted"
                 border="1px solid"
                 borderColor="surfaceBorder"
                 borderRadius="10px"
-                wrapperProps={{ mb: 3, minH: '92px' }}
+                wrapperProps={{ minH: '92px' }}
+                // Room under the last line for the Whisper pill. All four sides
+                // spelled out (Chakra's px=4/py=2 defaults): the highlight
+                // backdrop only falls back to those when NO padding prop is set.
+                px={4}
+                pt={2}
+                pb={showWhisper ? 11 : 2}
+                insertionMarker={
+                    whisper.state === 'recording' ? 'listening'
+                        : whisper.state === 'transcribing' ? 'writing'
+                            : null
+                }
                 ref={postBodyRef}
                 _placeholder={{ color: 'overlay.600' }}
                 _focus={{ borderColor: 'primary', boxShadow: '0 0 0 1px rgba(28, 161, 241, 0.42), 0 0 34px rgba(28, 161, 241, 0.16)' }}
@@ -550,6 +591,16 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                 onKeyDown={handleKeyDown}
                 onPaste={handlePaste}
             />
+            {showWhisper && (
+                <WhisperPill
+                    size="compact"
+                    state={whisper.state}
+                    hint={whisper.hint}
+                    onStart={whisper.start}
+                    onStop={whisper.stop}
+                />
+            )}
+            </Box>
             <div className="feed-toolbar">
                 <div className="feed-tools" ref={emojiRef}>
                     <label
@@ -608,7 +659,8 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                         className="feed-tool-btn"
                         onClick={() => setAudioRecorderOpen(true)}
                         disabled={!user || isLoading || hasVideoInProgress || hasAudio}
-                        aria-label="Audio"
+                        aria-label="Attach audio"
+                        title="Attach audio: record or upload a clip"
                     >
                         <FaMicrophone size={20} />
                     </button>
@@ -626,7 +678,8 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                     type="button"
                     className="feed-post-btn"
                     onClick={handleComment}
-                    disabled={isDisabled || Boolean(selectedVideo && !videoEmbedUrl)}
+                    disabled={isDisabled || whisperBusy || Boolean(selectedVideo && !videoEmbedUrl)}
+                    title={whisperBusy ? 'Wait for Whisper to finish' : undefined}
                 >
                     {isLoading ? <Spinner size="sm" /> : imagesStillUploading ? "Uploading..." : (!user ? "Log in to post" : buttonText)}
                 </button>

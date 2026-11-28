@@ -6,6 +6,7 @@ import {
   type BoxProps,
   type TextareaProps,
 } from '@chakra-ui/react';
+import { keyframes } from '@emotion/react';
 import {
   forwardRef,
   useCallback,
@@ -32,6 +33,34 @@ export interface MentionHighlightedTextareaProps extends Omit<TextareaProps, 'on
    *  absolutely-positioned inner layers would inset their content by that
    *  same margin, silently shrinking the visible/typeable area. */
   wrapperProps?: BoxProps;
+  /** Draws a pulsing marker at the caret (where incoming text will land) —
+   *  used by Whisper dictation, when focus is on its button and the native
+   *  caret is hidden. `listening` while recording, `writing` while waiting. */
+  insertionMarker?: 'listening' | 'writing' | null;
+}
+
+const markerPulse = keyframes`0%,100%{opacity:1}50%{opacity:.25}`;
+
+/** Zero-width inline anchor: adds no advance width and no break opportunity,
+ *  so it can sit inside the backdrop's text without moving a single glyph.
+ *  The visible bar hangs off it absolutely. */
+function InsertionMarker({ tone }: { tone: 'listening' | 'writing' }) {
+  return (
+    <Box as="span" position="relative" data-testid="insertion-marker">
+      <Box
+        as="span"
+        position="absolute"
+        left="-1px"
+        top="-0.05em"
+        w="3px"
+        h="1.25em"
+        borderRadius="2px"
+        bg={tone === 'listening' ? 'red.400' : 'primary'}
+        boxShadow={tone === 'listening' ? '0 0 0 3px rgba(245, 101, 101, 0.25)' : '0 0 0 3px rgba(28, 161, 241, 0.25)'}
+        animation={`${markerPulse} ${tone === 'listening' ? '1.1s' : '0.6s'} ease-in-out infinite`}
+      />
+    </Box>
+  );
 }
 
 /** Text-rendering props only — everything that affects glyph position or the
@@ -82,18 +111,42 @@ function pickTextStyle(props: Record<string, unknown>): Record<string, unknown> 
  *  runs colored by what `validity` knows about them — blue once confirmed
  *  real, muted red once confirmed not real, plain while still unresolved
  *  (including anything under Hive's 3-character minimum). */
-function renderSegments(text: string, validity: Map<string, boolean>) {
-  if (!text) return null;
+function renderSegments(
+  text: string,
+  validity: Map<string, boolean>,
+  marker: { at: number; tone: 'listening' | 'writing' } | null = null,
+) {
+  if (!text && !marker) return null;
   const nodes: React.ReactNode[] = [];
   const regex = new RegExp(MENTION_REGEX.source, 'gi');
   let lastIndex = 0;
   let match: RegExpExecArray | null;
   let key = 0;
+  let markerPlaced = false;
+
+  /** Pushes text[from, to) — split around the marker if it falls inside. */
+  const pushPlain = (from: number, to: number) => {
+    if (marker && !markerPlaced && marker.at >= from && marker.at < to) {
+      if (marker.at > from) nodes.push(<Text as="span" key={key++}>{text.slice(from, marker.at)}</Text>);
+      nodes.push(<InsertionMarker key={key++} tone={marker.tone} />);
+      markerPlaced = true;
+      from = marker.at;
+    }
+    if (to > from) nodes.push(<Text as="span" key={key++}>{text.slice(from, to)}</Text>);
+  };
 
   while ((match = regex.exec(text)) !== null) {
     const mention = match[0];
     const start = match.index;
-    if (start > lastIndex) nodes.push(<Text as="span" key={key++}>{text.slice(lastIndex, start)}</Text>);
+    if (start > lastIndex) pushPlain(lastIndex, start);
+    // A caret inside a mention: the marker goes inside the one colored span,
+    // at the real caret offset (it adds no width, so nothing shifts).
+    let content: React.ReactNode = mention;
+    if (marker && !markerPlaced && marker.at >= start && marker.at < start + mention.length) {
+      const k = marker.at - start;
+      content = [mention.slice(0, k), <InsertionMarker key="m" tone={marker.tone} />, mention.slice(k)];
+      markerPlaced = true;
+    }
 
     const known = validity.get(normalizeMentionToken(mention));
     nodes.push(
@@ -111,12 +164,13 @@ function renderSegments(text: string, validity: Map<string, boolean>) {
         color={known === true ? 'primary' : known === false ? 'red.400' : undefined}
         textDecoration={known === false ? 'underline dotted' : undefined}
       >
-        {mention}
+        {content}
       </Text>
     );
     lastIndex = start + mention.length;
   }
-  if (lastIndex < text.length) nodes.push(<Text as="span" key={key++}>{text.slice(lastIndex)}</Text>);
+  if (lastIndex < text.length) pushPlain(lastIndex, text.length);
+  if (marker && !markerPlaced) nodes.push(<InsertionMarker key={key++} tone={marker.tone} />);
   // A trailing newline needs something to actually render as extra height in
   // a pre-wrap div, the way it does natively in a textarea.
   if (text.endsWith('\n')) nodes.push(<Text as="span" key={key++}>&nbsp;</Text>);
@@ -139,7 +193,7 @@ function renderSegments(text: string, validity: Map<string, boolean>) {
  */
 const MentionHighlightedTextarea = forwardRef<HTMLTextAreaElement, MentionHighlightedTextareaProps>(
   function MentionHighlightedTextarea(
-    { value, defaultValue, onChange, onKeyDown, onScroll, wrapperProps, ...rest },
+    { value, defaultValue, onChange, onKeyDown, onScroll, wrapperProps, insertionMarker = null, ...rest },
     forwardedRef
   ) {
     const innerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -311,7 +365,27 @@ const MentionHighlightedTextarea = forwardRef<HTMLTextAreaElement, MentionHighli
       el.focus();
     }, [mention, commit]);
 
-    const segments = useMemo(() => renderSegments(text, validity), [text, validity]);
+    // Caret position for the insertion marker. Only tracked while a marker is
+    // showing; `selectionchange` covers clicks and arrow keys, `text` covers
+    // typing and programmatic inserts.
+    const [caret, setCaret] = useState<number | null>(null);
+    useEffect(() => {
+      if (!insertionMarker) return;
+      const read = () => {
+        const el = innerRef.current;
+        if (el) setCaret(el.selectionStart ?? el.value.length);
+      };
+      read();
+      document.addEventListener('selectionchange', read);
+      return () => document.removeEventListener('selectionchange', read);
+    }, [insertionMarker, text]);
+
+    const marker = insertionMarker && caret !== null ? { at: Math.min(caret, text.length), tone: insertionMarker } : null;
+    const segments = useMemo(
+      () => renderSegments(text, validity, marker),
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+      [text, validity, marker?.at, marker?.tone],
+    );
     const textStyle = useMemo(() => pickTextStyle(rest as Record<string, unknown>), [rest]);
 
     return (

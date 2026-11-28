@@ -70,7 +70,7 @@ function jwtExpiryMs(token: string): number | null {
  *  401'd from that point on with zero recovery until the user happened to
  *  clear storage or log out. Now an expired cached token is treated the same
  *  as "no token" and a fresh one is minted. */
-export async function ensureSessionToken(username: string, opts: { silent?: boolean } = {}): Promise<string | null> {
+export async function ensureSessionToken(username: string, opts: { silent?: boolean; signTitle?: string } = {}): Promise<string | null> {
   const existing = localStorage.getItem(SESSION_TOKEN_KEY);
   if (existing) {
     const exp = jwtExpiryMs(existing);
@@ -91,7 +91,7 @@ export async function ensureSessionToken(username: string, opts: { silent?: bool
   promise = (async () => {
     try {
       await chatService.authenticate(username, async challenge => {
-        const res = await signMessageWithAioha(challenge, KeyTypes.Posting, 'Enable Snapie Points', { silent: opts.silent });
+        const res = await signMessageWithAioha(challenge, KeyTypes.Posting, opts.signTitle ?? 'Enable Snapie Points', { silent: opts.silent });
         if (!res.success || !res.result) throw new Error('Sign failed');
         return res.result as string;
       });
@@ -116,7 +116,7 @@ export async function ensureSessionToken(username: string, opts: { silent?: bool
  *  Response either way (even a failing one) rather than throwing, so callers
  *  keep their existing ok-check/error-handling shape; returns null only when
  *  no token could be obtained at all (e.g. signature declined). */
-export async function authenticatedFetch(username: string, url: string, init: RequestInit, opts: { silent?: boolean } = {}): Promise<Response | null> {
+export async function authenticatedFetch(username: string, url: string, init: RequestInit, opts: { silent?: boolean; signTitle?: string } = {}): Promise<Response | null> {
   const token = await ensureSessionToken(username, opts);
   if (!token) return null;
 
