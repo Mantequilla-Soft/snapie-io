@@ -42,7 +42,12 @@ export default function ProxiedImage({
       alt={alt}
       fill
       sizes={sizes}
+      // `priority` no longer sets fetchpriority on its own in this Next
+      // version. The LCP photo needs both, or the browser queues it behind
+      // the scripts.
       priority={priority}
+      fetchPriority={priority ? 'high' : undefined}
+      loading={priority ? 'eager' : undefined}
       unoptimized={resolved.unoptimized}
       style={{ objectFit }}
       onError={() => {

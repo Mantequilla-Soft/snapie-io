@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HangoutsApiClient, type Room } from '@snapie/hangouts-core';
 
 const API_URL = process.env.NEXT_PUBLIC_HANGOUTS_API_URL;
@@ -41,11 +41,15 @@ function stopPolling() {
     }
 }
 
-export function useLiveOpenPods(): Room[] {
-    const [rooms, setRooms] = useState<Room[]>(currentRooms);
+export function useLiveOpenPods(seed: Room[] = []): Room[] {
+    // The homepage passes the server list so the strip is in the first paint.
+    // Other callers keep the shared poll, which starts empty.
+    const seeded = useRef(seed);
+    const [rooms, setRooms] = useState<Room[]>(() => (seeded.current.length > 0 ? seeded.current : currentRooms));
 
     useEffect(() => {
         if (!API_URL) return;
+        if (currentRooms.length === 0 && seeded.current.length > 0) currentRooms = seeded.current;
 
         subscribers.add(setRooms);
         if (subscribers.size === 1) startPolling();

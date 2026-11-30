@@ -25,6 +25,18 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-27',
+    date: '2026-11-27',
+    title: 'Steadier home, faster blog',
+    items: [
+      { type: 'fix', text: 'On a wide screen, the home feed no longer jumps sideways when the right column appears.' },
+      { type: 'fix', text: 'Live OpenPods and upcoming events are part of the home page, so the feed no longer jumps down when they arrive.' },
+      { type: 'improvement', text: 'The first photo on the blog is part of the page itself, so it starts loading before the rest of the feed code.' },
+      { type: 'improvement', text: 'The blog photo gets the connection before the app scripts, the same way the home feed already does.' },
+      { type: 'improvement', text: 'The blog downloads its first photo once, at the size of the screen, as the page arrives, instead of also fetching a smaller copy later.' },
+    ],
+  },
+  {
     id: '2026-11-26',
     date: '2026-11-26',
     title: 'Small fixes',

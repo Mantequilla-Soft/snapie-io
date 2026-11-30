@@ -28,6 +28,7 @@ import { isDiscoveryEnabledFor, DISCOVERY_INTERLEAVE_EVERY_N } from '@/lib/disco
 import { homePaintedSnapCount, shouldPaintHomeFeedSeed, type PublicSnapPage } from '@/lib/hive/publicSnapPage';
 import { useConversationUrl } from '@/hooks/useConversationUrl';
 import DeferredRightSidebar from '@/components/homepage/DeferredRightSidebar';
+import type { HangoutsEvent, Room } from '@snapie/hangouts-core';
 
 const SnapReplyModal = dynamic(() => import('@/components/homepage/SnapReplyModal'), { ssr: false });
 
@@ -91,7 +92,15 @@ function HomeSearchParams() {
   return <ScrollJumpProbe scrollableId="scrollableDiv" />;
 }
 
-export default function Home({ initialSnapPage = null }: { initialSnapPage?: PublicSnapPage | null }) {
+export default function Home({
+  initialSnapPage = null,
+  initialRooms = [],
+  initialEvents = [],
+}: {
+  initialSnapPage?: PublicSnapPage | null;
+  initialRooms?: Room[];
+  initialEvents?: HangoutsEvent[];
+}) {
   //console.log('author', process.env.NEXT_PUBLIC_THREAD_AUTHOR);
   const thread_author = 'peak.snaps';
   const thread_permlink = 'snaps';
@@ -408,11 +417,11 @@ export default function Home({ initialSnapPage = null }: { initialSnapPage?: Pub
           }
         }
         id='scrollableDiv'>
-        {/* Anchored: both strips pop in when their fetches resolve — see
-            useAnchoredAboveFeed. */}
+        {/* Anchored for a later poll that grows the strips. The first paint
+            already has the server list, so that growth is not the common case. */}
         <Box ref={stripsAnchorRef}>
-          <OpenPodsLiveStrip />
-          <UpcomingEventsStrip />
+          <OpenPodsLiveStrip initialRooms={initialRooms} />
+          <UpcomingEventsStrip initialEvents={initialEvents} />
         </Box>
         <Box ref={tabFilterRef}>
           <FeedTabFilter
