@@ -680,7 +680,8 @@ export const parseMediaContent = (mediaContent: string): MediaItem[] => {
     // Handle 3speak.tv site share links (no play. subdomain): watch and shorts
     const siteVideoMatch =
       !trimmedItem.includes('<iframe') && !trimmedItem.includes('![')
-        ? trimmedItem.match(SPEAK_SITE_VIDEO_URL_RE)
+        // A labeled markdown destination stays a link; only bare URLs embed.
+        ? trimmedItem.replace(/\[[^\]]*\]\([^)]*\)/g, '').match(SPEAK_SITE_VIDEO_URL_RE)
         : null;
     if (siteVideoMatch) {
       const videoIdMatch = siteVideoMatch[0].match(/v=([^&\s]+)/);
