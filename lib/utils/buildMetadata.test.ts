@@ -57,3 +57,10 @@ describe('buildStaticPageMetadata', () => {
     expect(meta.openGraph).toMatchObject({ url: '/blog', title: 'Blogs | Snapie' });
   });
 });
+
+describe('buildPostMetadata 3speak thumbnail', () => {
+  it('uses the video thumbnail for a 3speak shorts link (#426)', () => {
+    const images = post('clip https://3speak.tv/shorts?v=pairmike/abtfwi75').openGraph?.images as { url: string }[];
+    expect(images[0].url).toBe('https://images.hive.blog/1200x630/https://img.3speakcontent.com/pairmike/abtfwi75/thumbnail.png');
+  });
+});

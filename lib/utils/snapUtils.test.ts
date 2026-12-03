@@ -229,6 +229,26 @@ describe('snap and embed helpers', () => {
     expect(items[12].embedAspect).toBe('4/5');
   });
 
+  // #426: https://snapie.io/@pairmike/20261128t211640846z
+  it('treats 3speak.tv/shorts?v= links like watch links', () => {
+    const body = 'I just posted a DJ scratching video - https://3speak.tv/shorts?v=pairmike/abtfwi75';
+    expect(separateContent(body).media).toContain('3speak.tv/shorts?v=pairmike/abtfwi75');
+    for (const url of [
+      'https://3speak.tv/shorts?v=pairmike/abtfwi75',
+      'https://www.3speak.tv/shorts?v=pairmike/abtfwi75',
+      'https://www.3speak.tv/watch?v=pairmike/abtfwi75',
+    ]) {
+      const [item] = parseMediaContent(url);
+      expect(item?.type).toBe('iframe');
+      expect(item?.src).toMatch(/^https:\/\/play\.3speak\.tv\/watch\?v=pairmike\/abtfwi75&/);
+      expect(speakVideoKeyFromUrl(item!.src!)).toBe('pairmike/abtfwi75');
+    }
+    // A shorts link with no video stays text.
+    expect(separateContent('see https://3speak.tv/shorts').media).toBe('');
+    // A deliberately labeled link stays a link.
+    expect(separateContent('my [DJ clip](https://3speak.tv/shorts?v=pairmike/abtfwi75)').media).toBe('');
+  });
+
   it('resolves 3speak audio metadata by cid, then by the trailing id', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
