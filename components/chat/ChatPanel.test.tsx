@@ -192,11 +192,16 @@ async function openPanel() {
       <ChatPanel isOpen onClose={vi.fn()} />
     </ChakraProvider>,
   );
-  await waitFor(() => expect(screen.getByText('general-preview', { exact: false })).toBeTruthy());
+  await waitFor(
+    () => expect(screen.getByText('general-preview', { exact: false })).toBeTruthy(),
+    { timeout: 10_000 },
+  );
   await openConversation('general-preview');
 }
 
 describe('ChatPanel scrolls to the newest messages when the conversation changes', () => {
+  // Full-suite load has timed this out at the default 5s once (#423). Opening
+  // the panel waits on two network mocks plus Virtuoso mount.
   it('opens a long thread at the bottom and ignores the mount-time startReached', async () => {
     await openPanel();
 
@@ -216,7 +221,7 @@ describe('ChatPanel scrolls to the newest messages when the conversation changes
     expect(messageCalls().some(call => call.opts.before)).toBe(false);
     expect(screen.queryByRole('button', { name: 'Jump to current messages' })).toBeNull();
     expect(virtuoso.props?.followOutput).toBe('auto');
-  });
+  }, 15_000);
 
   it('keeps the viewport put once the user scrolls up, including after a channel switch', async () => {
     await openPanel();
