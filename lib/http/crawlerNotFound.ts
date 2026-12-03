@@ -67,9 +67,12 @@ function abortWithin(parent: AbortSignal, ms: number): CancelableSignal {
   else parent.addEventListener('abort', onParent, { once: true });
   return {
     signal: controller.signal,
+    // Also abort: a non-OK reply is skipped without reading its body, and
+    // only the abort stops that response once the timer is cleared.
     cancel: () => {
       clearTimeout(timer);
       parent.removeEventListener('abort', onParent);
+      controller.abort();
     },
   };
 }

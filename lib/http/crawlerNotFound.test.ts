@@ -50,6 +50,18 @@ describe('hivePostStatus', () => {
     expect(await hivePostStatus('jongolson', 'gone', f)).toBe('missing');
   });
 
+  it('aborts a skipped non-OK reply instead of leaving it open', async () => {
+    const signals: AbortSignal[] = [];
+    const f = vi.fn((_url: RequestInfo | URL, init?: RequestInit) => {
+      signals.push(init!.signal!);
+      return signals.length === 1
+        ? Promise.resolve(new Response('bad gateway', { status: 502 }))
+        : reply(missingPost);
+    });
+    expect(await hivePostStatus('jongolson', 'gone', f)).toBe('missing');
+    expect(signals[0].aborted).toBe(true);
+  });
+
   it('caches definite answers but retries unknown ones', async () => {
     const f = vi.fn(() => reply({ result: { author: 'jongolson' } }));
     await hivePostStatus('jongolson', 'p1', f);
