@@ -249,6 +249,14 @@ describe('snap and embed helpers', () => {
     expect(separateContent('my [DJ clip](https://3speak.tv/shorts?v=pairmike/abtfwi75)').media).toBe('');
   });
 
+  it('embeds the bare play.3speak.tv video, not a labeled shorts link on the same line', () => {
+    const [item] = parseMediaContent(
+      'https://play.3speak.tv/watch?v=alice/main [related short](https://3speak.tv/shorts?v=bob/other)',
+    );
+    expect(item?.type).toBe('iframe');
+    expect(speakVideoKeyFromUrl(item!.src!)).toBe('alice/main');
+  });
+
   it('resolves 3speak audio metadata by cid, then by the trailing id', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: false, json: async () => ({}) })
