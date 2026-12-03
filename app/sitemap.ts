@@ -8,7 +8,10 @@ export const revalidate = 3600
 
 const SITE = 'https://snapie.io'
 const TAG_LIMIT = 30
-const POST_LIMIT = 40
+// bridge.get_ranked_posts rejects limit > 20 ("outside valid range [1:20]").
+// The old value of 40 made the call throw; the catch below then dropped every
+// post URL from the sitemap. Same cap as lib/discovery/postInterestPool.ts.
+const POST_LIMIT = 20
 // Each Hive lookup gets its own bound so a stalled node cannot hold the
 // prerender past Next's 60s static generation limit. The race does not cancel
 // the request; a timed-out lookup just contributes no entries.
