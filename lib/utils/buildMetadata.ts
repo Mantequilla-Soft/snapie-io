@@ -39,7 +39,7 @@ function extractOgImage(body: string, jsonMetadata?: string): string | undefined
 
   // 3. Extract thumbnail from a 3Speak video embed
   const threeSpeakMatch = body.match(
-    /https?:\/\/(?:play\.)?3speak\.tv\/(?:watch|embed)\?v=([^/"&\s]+)\/([^/"&\s]+)/
+    /https?:\/\/(?:play\.|www\.)?3speak\.tv\/(?:watch|embed|shorts)\?v=([^/"&\s]+)\/([^/"&\s]+)/
   );
   if (threeSpeakMatch) {
     return `https://img.3speakcontent.com/${threeSpeakMatch[1]}/${threeSpeakMatch[2]}/thumbnail.png`;

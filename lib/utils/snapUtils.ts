@@ -42,6 +42,15 @@ export function isWaveContainer(author?: string | null, _permlink?: string | nul
 export type EmbedAspect = "16/9" | "9/16" | "4/5" | "3/4";
 
 /** Stable id for 3Speak embed/watch URLs (`v=owner/permlink`). */
+/**
+ * Video share links from the 3speak.tv site itself (not the play.3speak.tv
+ * player): `3speak.tv/watch?v=owner/permlink` and, for shorts,
+ * `3speak.tv/shorts?v=owner/permlink`, with or without `www.`. Both play in
+ * the same player; portrait shorts are detected from the video key.
+ */
+export const SPEAK_SITE_VIDEO_URL_RE =
+  /https?:\/\/(?:www\.)?3speak\.tv\/(?:watch|shorts)\?v=[^\s<>"')]+/;
+
 export function speakVideoKeyFromUrl(url: string): string | null {
   try {
     const v = new URL(url).searchParams.get("v");
@@ -365,6 +374,7 @@ export const separateContent = (body: string) => {
     // markdown link (see isLabeledMediaLink above).
     const trackedUrlPatterns = [
       /https?:\/\/(play\.)?3speak\.tv\/(watch|embed)\?v=/,
+      SPEAK_SITE_VIDEO_URL_RE,
       SPEAK_AUDIO_URL_RE,
       /https?:\/\/(www\.)?(youtube\.com\/watch\?v=|youtu\.be\/|youtube\.com\/shorts\/)/,
       /https?:\/\/(www\.)?instagram\.com\/(p|reel|tv)\//,
@@ -667,21 +677,22 @@ export const parseMediaContent = (mediaContent: string): MediaItem[] => {
       return;
     }
 
-    // Handle legacy 3speak.tv watch URLs (without play. subdomain)
-    if (trimmedItem.includes('3speak.tv/watch?v=') && !trimmedItem.includes('play.3speak.tv') && !trimmedItem.includes('<iframe') && !trimmedItem.includes('![')) {
-      const urlMatch = trimmedItem.match(/(https?:\/\/3speak\.tv\/watch\?v=[^\s<>"']+)/);
-      if (urlMatch && urlMatch[1]) {
-        const videoIdMatch = urlMatch[1].match(/v=([^&\s]+)/);
-        if (videoIdMatch && videoIdMatch[1]) {
-          const embedUrl = `https://play.3speak.tv/watch?v=${videoIdMatch[1]}&mode=iframe&captions=0&layout=desktop`;
-          mediaItems.push({
-            type: "iframe",
-            content: `<iframe src="${embedUrl}" width="100%" frameborder="0" ${SPEAK_VIDEO_ALLOW} allowfullscreen></iframe>`,
-            src: embedUrl,
-            embedAspect: "16/9",
-          });
-          return;
-        }
+    // Handle 3speak.tv site share links (no play. subdomain): watch and shorts
+    const siteVideoMatch =
+      !trimmedItem.includes('<iframe') && !trimmedItem.includes('![')
+        ? trimmedItem.match(SPEAK_SITE_VIDEO_URL_RE)
+        : null;
+    if (siteVideoMatch) {
+      const videoIdMatch = siteVideoMatch[0].match(/v=([^&\s]+)/);
+      if (videoIdMatch && videoIdMatch[1]) {
+        const embedUrl = `https://play.3speak.tv/watch?v=${videoIdMatch[1]}&mode=iframe&captions=0&layout=desktop`;
+        mediaItems.push({
+          type: "iframe",
+          content: `<iframe src="${embedUrl}" width="100%" frameborder="0" ${SPEAK_VIDEO_ALLOW} allowfullscreen></iframe>`,
+          src: embedUrl,
+          embedAspect: "16/9",
+        });
+        return;
       }
     }
 

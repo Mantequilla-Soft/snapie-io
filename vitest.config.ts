@@ -14,6 +14,11 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
+    // Node 25+ enables experimental webstorage by default. Its localStorage
+    // is undefined without --localstorage-file and shadows jsdom's, so
+    // localStorage.clear() blows up in @vitest-environment jsdom tests.
+    // Harmless on Node 22 (engines). See #423.
+    execArgv: ['--no-experimental-webstorage'],
     include: ['**/*.test.ts', '**/*.test.tsx'],
     exclude: ['node_modules/**', '.next/**', 'packages/**'],
     coverage: {

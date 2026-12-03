@@ -50,6 +50,13 @@ describe('sitemap', () => {
     expect(urls).toContain('https://snapie.io/explore/hive-178315')
     expect(urls).toContain('https://snapie.io/@alice/hello')
     expect(urls).toContain('https://snapie.io/@bob/world')
+    // Hive nodes reject limit > 20; staying in range is what keeps post URLs
+    // in the sitemap instead of an empty catch.
+    expect(call).toHaveBeenCalledWith(
+      'bridge',
+      'get_ranked_posts',
+      expect.objectContaining({ limit: 20 }),
+    )
   })
 
   it('drops malformed tags and posts, and dedupes URLs', async () => {
