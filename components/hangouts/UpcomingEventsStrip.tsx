@@ -126,8 +126,8 @@ function EventCard({ event }: { event: HangoutsEvent }) {
   );
 }
 
-export default function UpcomingEventsStrip() {
-  const events = useUpcomingEvents();
+export default function UpcomingEventsStrip({ initialEvents = [] }: { initialEvents?: HangoutsEvent[] }) {
+  const events = useUpcomingEvents(initialEvents);
 
   if (events.length === 0) return null;
 

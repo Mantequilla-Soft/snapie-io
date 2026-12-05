@@ -5,14 +5,15 @@ import { FaMicrophone } from 'react-icons/fa';
 import NextLink from 'next/link';
 import { useHangout } from '@/contexts/HangoutContext';
 import { useLiveOpenPods } from '@/hooks/useOpenPodsCount';
+import type { Room } from '@snapie/hangouts-core';
 
 const micPulse = keyframes`
   0%, 100% { opacity: 1; }
   50%      { opacity: 0.55; }
 `;
 
-export default function OpenPodsLiveStrip() {
-  const rooms = useLiveOpenPods();
+export default function OpenPodsLiveStrip({ initialRooms = [] }: { initialRooms?: Room[] }) {
+  const rooms = useLiveOpenPods(initialRooms);
   const { openRoom } = useHangout();
 
   if (rooms.length === 0) return null;

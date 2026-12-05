@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect } from 'react';
 import { Box } from '@chakra-ui/react';
 import ProxiedImage from '@/components/shared/ProxiedImage';
 import { Swiper, SwiperSlide } from 'swiper/react';
@@ -19,10 +20,11 @@ interface PostCardCarouselProps {
   onSlideChange: (swiper: { activeIndex: number }) => void;
   /** First slide is the blog LCP image and must not wait on lazy loading. */
   priorityFirst?: boolean;
+  /** Fired once Swiper has mounted, so the server-rendered photo can step aside. */
+  onReady?: () => void;
 }
 
-/** Swiper stays in its own chunk. The card's first render has no images yet,
- *  so this module is not part of the home document. */
+/** Swiper stays in its own chunk. The card already painted slide 0. */
 export default function PostCardCarousel({
   imageUrls,
   visibleImages,
@@ -31,7 +33,12 @@ export default function PostCardCarousel({
   onNavigate,
   onSlideChange,
   priorityFirst = false,
+  onReady,
 }: PostCardCarouselProps) {
+  useEffect(() => {
+    onReady?.();
+  }, [onReady]);
+
   return (
     <Swiper
       style={{ height: CARD_IMAGE_HEIGHT, width: '100%' }}

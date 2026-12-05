@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { HangoutsApiClient, type HangoutsEvent } from '@snapie/hangouts-core';
 
 const API_URL = process.env.NEXT_PUBLIC_HANGOUTS_API_URL;
@@ -37,11 +37,13 @@ function stopPolling() {
   }
 }
 
-export function useUpcomingEvents(): HangoutsEvent[] {
-  const [events, setEvents] = useState<HangoutsEvent[]>(currentEvents);
+export function useUpcomingEvents(seed: HangoutsEvent[] = []): HangoutsEvent[] {
+  const seeded = useRef(seed);
+  const [events, setEvents] = useState<HangoutsEvent[]>(() => (seeded.current.length > 0 ? seeded.current : currentEvents));
 
   useEffect(() => {
     if (!API_URL) return;
+    if (currentEvents.length === 0 && seeded.current.length > 0) currentEvents = seeded.current;
 
     subscribers.add(setEvents);
     if (subscribers.size === 1) startPolling();

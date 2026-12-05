@@ -1,25 +1,24 @@
 'use client';
 
-import { Box } from '@chakra-ui/react';
 import { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { afterLcpPaint } from '@/lib/perf/afterLcpPaint';
-import { RIGHT_SIDEBAR_WIDTH } from '@/components/layout/rightSidebarWidth';
 
 const RightSidebar = dynamic(() => import('@/components/layout/RightSideBar'), { ssr: false });
 
 /** Right column waits until the LCP image has painted, and never mounts
  *  below the md breakpoint. Phones were downloading Swiper for a column
- *  that stays display:none. The empty slot keeps that width on desktop
- *  from the first effect, before the chunk arrives. */
+ *  that stays display:none.
+ *
+ *  The empty slot is in the server HTML. `sidebarSlot.css` gives it the
+ *  column width at 48em before any effect runs, so the feed does not jump
+ *  when this component learns it is on a desktop. */
 export default function DeferredRightSidebar({ engagedAuthors }: { engagedAuthors: Set<string> }) {
-  const [isDesktop, setIsDesktop] = useState(false);
   const [ready, setReady] = useState(false);
   useEffect(() => {
     const mq = window.matchMedia('(min-width: 48em)');
     let cancel = false;
     const apply = () => {
-      setIsDesktop(mq.matches);
       if (!mq.matches) {
         setReady(false);
         return;
@@ -35,17 +34,32 @@ export default function DeferredRightSidebar({ engagedAuthors }: { engagedAuthor
       mq.removeEventListener('change', apply);
     };
   }, []);
-  if (!isDesktop) return null;
-  if (!ready) {
-    return (
-      <Box
-        aria-hidden
-        data-testid="right-sidebar-slot"
-        display={{ base: 'none', md: 'block' }}
-        w={{ base: '100%', md: RIGHT_SIDEBAR_WIDTH }}
-        flexShrink={0}
-      />
-    );
-  }
-  return <RightSidebar engagedAuthors={engagedAuthors} />;
+
+  return (
+    <div
+      className="snapie-right-sidebar-slot"
+      data-testid="right-sidebar-slot"
+      aria-hidden={ready ? undefined : true}
+    >
+      {ready ? (
+        <RightSidebar engagedAuthors={engagedAuthors} />
+      ) : (
+        // Same 170×238 frame the witness bee uses. It is in the first HTML
+        // so desktop Lighthouse does not wait for the sidebar chunk to
+        // discover it. The slot stays display:none below 48em.
+        // Plain img: next/image does not set fetchpriority, and this frame
+        // only needs a fixed box in the first HTML.
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          className="snapie-right-sidebar-bee"
+          data-testid="right-sidebar-bee"
+          src="/snapie-bee/hammer-a.webp"
+          alt=""
+          width={170}
+          height={238}
+          decoding="async"
+        />
+      )}
+    </div>
+  );
 }

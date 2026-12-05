@@ -1,0 +1,67 @@
+import { extractMarkdownImages } from '@/lib/images/markdownImages';
+
+/** Cursor for the next `get_ranked_posts` page. The last raw API row, not
+ *  the last row after the top-level filter. Hive repeats this post. */
+export interface BlogSeedCursor {
+  author: string;
+  permlink: string;
+}
+
+/**
+ * True when the server seed is the page the client is about to show, so
+ * the mount effect must not wipe it and refetch page 1.
+ * The seed is the logged-out default: Snapie tab, `created`, no search.
+ */
+export function shouldKeepBlogSeed(input: {
+  seedCount: number;
+  feedSource: string;
+  query: string;
+  activeSearchTerm: string;
+}): boolean {
+  return input.seedCount > 0
+    && input.feedSource === 'snapie'
+    && input.query === 'created'
+    && input.activeSearchTerm.trim() === '';
+}
+
+export function parseBlogMetadata(jsonMetadata: unknown): { image?: unknown } {
+  if (typeof jsonMetadata === 'object' && jsonMetadata !== null) {
+    return jsonMetadata as { image?: unknown };
+  }
+  if (typeof jsonMetadata !== 'string' || !jsonMetadata) return {};
+  try {
+    return JSON.parse(jsonMetadata) as { image?: unknown };
+  } catch {
+    return {};
+  }
+}
+
+function imagesFromBody(rawBody: unknown): string[] {
+  if (typeof rawBody !== 'string' || !rawBody) return [];
+  const markdownImages = extractMarkdownImages(rawBody)
+    .map((img) => img.url)
+    .filter((url) => /^https?:\/\//i.test(url));
+  const htmlImages = Array.from(rawBody.matchAll(/<img\s+[^>]*src=["']([^"']*)["'][^>]*>/gi))
+    .map((match) => match[1]);
+  return [...markdownImages, ...htmlImages];
+}
+
+/** First photo in a blog page. Earlier cards are often text, and that
+ *  later photo is the one Lighthouse records as LCP. */
+export function firstBlogCardImage(posts: Array<{ body?: unknown; json_metadata?: unknown }>): string | undefined {
+  for (const post of posts) {
+    const url = blogCardImageUrls(post.body, parseBlogMetadata(post.json_metadata))[0];
+    if (url) return url;
+  }
+  return undefined;
+}
+
+/** First paint of a blog card. Body images win; `json_metadata.image` is
+ *  the fallback Hive stores when the body has no markdown image. */
+export function blogCardImageUrls(rawBody: unknown, metadata: { image?: unknown } | null | undefined): string[] {
+  const fromBody = imagesFromBody(rawBody);
+  if (fromBody.length > 0) return fromBody;
+  return Array.isArray(metadata?.image)
+    ? metadata.image.filter((url: unknown): url is string => typeof url === 'string' && url.length > 0)
+    : [];
+}
