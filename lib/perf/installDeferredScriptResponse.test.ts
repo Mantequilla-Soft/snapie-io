@@ -72,6 +72,39 @@ describe('installDeferredScriptResponse', () => {
     expect(rest).toContain('<img src="/photo.jpg" fetchpriority="high"/>');
   });
 
+  it('leaves body scripts executable when the head gets no release script', async () => {
+    const head = '<!DOCTYPE html><html><head><link rel="preload" href="/_next/static/chunks/app-aaa.js" as="script"/></head>';
+    const tail = '<body><script src="/_next/static/chunks/app-aaa.js" async=""></script></body></html>';
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.write(head);
+      setTimeout(() => res.end(tail), 300);
+    });
+    servers.push(server);
+    const port = await listen(server);
+    const text = await (await fetch(`http://127.0.0.1:${port}/blog`)).text();
+    expect(text).toContain('<script src="/_next/static/chunks/app-aaa.js"');
+    expect(text).not.toContain('data-snapie-src');
+  });
+
+  it('keeps a multibyte character split across rewritten chunks', async () => {
+    const head = '<!DOCTYPE html><html><head><script src="/_next/static/chunks/app-aaa.js" async=""></script></head>';
+    const bee = Buffer.from('🐝');
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.write(head);
+      setTimeout(() => {
+        res.write(Buffer.concat([Buffer.from('<body><script src="/_next/static/chunks/b.js" async=""></script><p>'), bee.subarray(0, 2)]));
+        res.end(Buffer.concat([bee.subarray(2), Buffer.from('</p></body></html>')]));
+      }, 50);
+    });
+    servers.push(server);
+    const port = await listen(server);
+    const text = await (await fetch(`http://127.0.0.1:${port}/blog`)).text();
+    expect(text).toContain('<p>🐝</p>');
+    expect(text).toContain('data-snapie-src="/_next/static/chunks/b.js"');
+  });
+
   it('moves a late image preload into the head when the document arrives whole', async () => {
     const html = '<!DOCTYPE html><html><head><script src="/_next/static/chunks/app-aaa.js" async=""></script></head><body><link rel="preload" href="/photo.jpg" as="image" fetchPriority="high"/><p>Hi</p></body></html>';
     const server = createServer((_req, res) => {
