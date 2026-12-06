@@ -50,6 +50,7 @@ export default function ExplorePage({
       }
       try {
         const res = await fetch('/api/trending-tags');
+        if (!res.ok) return; // keep the server-rendered lists
         const data: ExploreTrendingTag[] = await res.json();
 
         const communityEntries = data.filter(t => /^hive-\d+$/.test(t.name));

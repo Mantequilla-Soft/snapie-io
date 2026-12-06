@@ -139,7 +139,7 @@ export default function LeaderboardPage({
                   </Text>
                 </Box>
                 <Text flexShrink={0} fontWeight="bold" fontSize="sm" color="text">
-                  {e.lifetimeEarned.toLocaleString()}
+                  {e.lifetimeEarned.toLocaleString('en-US')}
                 </Text>
               </Flex>
             );
