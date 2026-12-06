@@ -1,0 +1,97 @@
+# Opens one staging pull request when pnpm audit reports a same-major patch.
+# Dependabot alerts are off for this repo. This is the scheduled stand-in:
+# it does not merge. The normal CI workflow tests the pull request.
+#
+# Scheduled runs come from the default branch (main). After this file is on
+# main, it fires Monday 15:00 UTC and can also be started by hand.
+
+name: Dependency security updates
+
+on:
+  schedule:
+    - cron: '0 15 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: dependency-security
+  cancel-in-progress: false
+
+jobs:
+  security-updates:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: staging
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.9
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Check the override planner
+        run: node --test scripts/apply-security-overrides.test.mjs
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Apply same-major security patches
+        id: plan
+        run: |
+          set +e
+          pnpm audit --json > "$RUNNER_TEMP/audit.json"
+          status=$?
+          set -e
+          # pnpm audit exits 1 when it finds advisories. Anything else is a failure.
+          if [ "$status" -gt 1 ]; then
+            echo "pnpm audit failed with status $status"
+            exit "$status"
+          fi
+          node scripts/apply-security-overrides.mjs "$RUNNER_TEMP/audit.json" | tee "$RUNNER_TEMP/plan.txt"
+          if git diff --quiet -- package.json; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Update the lockfile
+        if: steps.plan.outputs.changed == 'true'
+        run: pnpm install --no-frozen-lockfile --ignore-scripts
+
+      - name: Open a pull request
+        if: steps.plan.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- package.json pnpm-lock.yaml; then
+            echo "Planner changed nothing the lockfile can apply."
+            exit 0
+          fi
+          branch="chore/security-patches-${GITHUB_RUN_ID}"
+          git checkout -b "$branch"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add package.json pnpm-lock.yaml
+          git commit -m "chore(deps): apply same-major security patches"
+          git push -u origin HEAD
+          gh pr create --base staging --head "$branch" --title "chore(deps): security patches" --body "$(cat <<EOF
+          ## Summary
+          Weekly \`pnpm audit\` pass. Each vulnerable package is moved to the lowest patched release on the same major (and the same 0.x minor). A fix that only exists in a newer major is left alone.
+
+          $(cat "$RUNNER_TEMP/plan.txt")
+
+          ## Test plan
+          - [ ] CI on this pull request (lint, typecheck, test, build)
+          EOF
+          )"
