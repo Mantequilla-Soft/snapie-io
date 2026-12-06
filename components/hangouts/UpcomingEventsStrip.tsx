@@ -2,7 +2,7 @@
 import { Box, Flex, Text, HStack, Image, Link as ChakraLink, Icon, Badge, IconButton, Tooltip } from '@chakra-ui/react';
 import { FaCalendarAlt, FaCheck, FaPlus } from 'react-icons/fa';
 import NextLink from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useUpcomingEvents } from '@/hooks/useUpcomingEvents';
 import { useHangout } from '@/contexts/HangoutContext';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
@@ -18,6 +18,17 @@ function formatEventDate(iso: string): string {
   if (diffHours < 1) return `in ${Math.round(diffHours * 60)}m`;
   if (diffHours < 24) return `in ${Math.round(diffHours)}h`;
   return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function EventWhen({ iso }: { iso: string }) {
+  // Locale and clock differ between the server and the phone. Paint the
+  // label after mount so hydration does not rebuild the strip.
+  const [label, setLabel] = useState('');
+  useEffect(() => {
+    setLabel(formatEventDate(iso));
+  }, [iso]);
+  if (!label) return null;
+  return <Text as="span" color="primary"> · {label}</Text>;
 }
 
 function EventCard({ event }: { event: HangoutsEvent }) {
@@ -96,9 +107,7 @@ function EventCard({ event }: { event: HangoutsEvent }) {
         </HStack>
         <Text fontSize="11px" color="overlay.600" noOfLines={1}>
           @{event.hostUsername}
-          {!isLive && (
-            <Text as="span" color="primary"> · {formatEventDate(event.scheduledAt)}</Text>
-          )}
+          {!isLive && <EventWhen iso={event.scheduledAt} />}
         </Text>
       </Flex>
 

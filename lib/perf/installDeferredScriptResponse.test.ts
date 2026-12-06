@@ -210,6 +210,21 @@ describe('installDeferredScriptResponse', () => {
     expect(text).toContain('DOMContentLoaded');
   });
 
+  it('leaves scripts executable when the head never arrives in time', async () => {
+    const server = createServer((_req, res) => {
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      res.write('<!DOCTYPE html><html><head><meta charset="utf-8">');
+      setTimeout(() => {
+        res.end('<script src="/_next/static/chunks/app-aaa.js" async=""></script></head><body><p>Hi</p></body></html>');
+      }, 250);
+    });
+    servers.push(server);
+    const text = await (await fetch(`http://127.0.0.1:${await listen(server)}/`)).text();
+    expect(text).toContain('<script src="/_next/static/chunks/app-aaa.js" async=""></script>');
+    expect(text).not.toContain('data-snapie-src');
+    expect(text).toContain('<p>Hi</p>');
+  });
+
   it('does not rewrite HTML for routes other than home and blog', async () => {
     delete process.env.SNAPIE_DEFER_FRAMEWORK_SCRIPTS;
     const server = createServer((_req, res) => {

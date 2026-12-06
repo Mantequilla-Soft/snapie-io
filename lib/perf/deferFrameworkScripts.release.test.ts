@@ -38,4 +38,18 @@ describe('framework script release', () => {
     await new Promise((resolve) => setTimeout(resolve, 2300));
     expect(released(window)).toBeTruthy();
   });
+
+  it('releases a placeholder that arrives after the first release', async () => {
+    const { window, img } = page();
+    img.dispatchEvent(new window.Event('error'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    expect(released(window)).toBeTruthy();
+
+    const late = window.document.createElement('script');
+    late.type = 'application/json';
+    late.setAttribute('data-snapie-src', '/_next/static/chunks/late.js');
+    window.document.body.appendChild(late);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(window.document.querySelector('script[src="/_next/static/chunks/late.js"]')).toBeTruthy();
+  });
 });
