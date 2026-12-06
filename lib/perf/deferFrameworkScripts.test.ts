@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { deferFrameworkScripts } from './deferFrameworkScripts.js';
+import { deferFrameworkScripts, hoistHighPriorityImagePreloads } from './deferFrameworkScripts.js';
 
 const SAMPLE = `<!DOCTYPE html><html><head><link rel="preload" as="script" fetchPriority="low" href="/_next/static/chunks/webpack-aaa.js"/><script src="/_next/static/chunks/webpack-aaa.js" async=""></script><script src="/_next/static/chunks/main-bbb.js" async=""></script><script src="/_next/static/chunks/polyfills-ccc.js" noModule=""></script></head><body><script>self.__next_f.push(1)</script><p>Street art in town</p><script src="https://example.com/extra.js" async=""></script></body></html>`;
 
@@ -32,6 +32,13 @@ describe('deferFrameworkScripts', () => {
   it('leaves documents without framework scripts alone', () => {
     const html = '<html><head></head><body><p>Hi</p></body></html>';
     expect(deferFrameworkScripts(html)).toBe(html);
+  });
+
+  it('moves a body image preload into the head', () => {
+    const html = '<!DOCTYPE html><html><head><script src="/_next/static/chunks/main-bbb.js" async=""></script></head><body><link rel="preload" href="/photo.jpg" as="image" fetchPriority="high"/><p>Hi</p></body></html>';
+    const out = deferFrameworkScripts(hoistHighPriorityImagePreloads(html));
+    expect(out.indexOf('href="/photo.jpg"')).toBeLessThan(out.indexOf('</head>'));
+    expect(out).toContain('<p>Hi</p>');
   });
 
   it('keeps only the high-priority image preload', () => {
