@@ -1,10 +1,9 @@
-import { POINTS_FEATURE_FLAG } from '@/lib/points/config';
+import 'server-only';
+import { LEADERBOARD_TOP_N, POINTS_FEATURE_FLAG } from '@/lib/points/config';
 import { getLeaderboard, type LeaderboardEntry } from '@/lib/points/awardService';
 import { withTimeout } from '@/lib/utils/withTimeout';
 
 export type { LeaderboardEntry };
-
-export const LEADERBOARD_TOP_N = 100;
 const LOOKUP_TIMEOUT_MS = 8000;
 
 /** Public top of the board for the first HTML paint. Empty on timeout or

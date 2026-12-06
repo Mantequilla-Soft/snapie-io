@@ -8,11 +8,8 @@ import { usePointsSummary } from '@/hooks/usePointsSummary';
 import { Avatar } from '@/components/shared/Avatar';
 import { MoodBadgeIcon } from '@/components/shared/MoodBadgeIcon';
 import { useMoodBadges } from '@/hooks/useMoodBadges';
-import { POINTS_FEATURE_FLAG } from '@/lib/points/config';
-import {
-  LEADERBOARD_TOP_N,
-  type LeaderboardEntry,
-} from '@/lib/points/leaderboardInitial';
+import { LEADERBOARD_TOP_N, POINTS_FEATURE_FLAG } from '@/lib/points/config';
+import type { LeaderboardEntry } from '@/lib/points/leaderboardInitial';
 
 const MEDAL: Record<number, string> = { 1: '#f1c40f', 2: '#bdc3c7', 3: '#cd7f32' };
 

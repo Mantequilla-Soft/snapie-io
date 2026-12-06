@@ -213,22 +213,19 @@ function ConfiguredHangoutsLobby({ roomName }: HangoutsLobbyViewProps) {
     );
   }
 
-  // Wait for the hangouts session token. Keep the lobby title in the HTML so
-  // LCP is not a spinner. HiveAuth in particular silently waits on a phone
-  // push otherwise — surface which wallet to look at.
+  // Wait for the hangouts session token. The page already painted
+  // "OpenPods Rooms". HiveAuth in particular silently waits on a phone push
+  // otherwise — surface which wallet to look at.
   if (sessionLoading || !sessionToken) {
     const currentProvider = aioha?.getCurrentProvider?.() ?? null;
     const signPrompt = isSnapie ? 'Signing in with Snapie…' : providerSignPrompt(currentProvider);
     return (
-      <div data-hh-theme="dark" className="hh-lobby">
-        <h1 className="hh-lobby__title">OpenPods Rooms</h1>
-        <Center p={12}>
-          <VStack spacing={3}>
-            <Spinner size="lg" color="primary" />
-            <Text fontSize="sm" color="primary" textAlign="center">{signPrompt}</Text>
-          </VStack>
-        </Center>
-      </div>
+      <Center p={12}>
+        <VStack spacing={3}>
+          <Spinner size="lg" color="primary" />
+          <Text fontSize="sm" color="primary" textAlign="center">{signPrompt}</Text>
+        </VStack>
+      </Center>
     );
   }
 

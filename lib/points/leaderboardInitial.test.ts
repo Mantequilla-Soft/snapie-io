@@ -4,6 +4,7 @@ const getLeaderboard = vi.fn();
 
 vi.mock('@/lib/points/config', () => ({
   POINTS_FEATURE_FLAG: true,
+  LEADERBOARD_TOP_N: 100,
 }));
 
 vi.mock('@/lib/points/awardService', () => ({
