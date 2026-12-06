@@ -213,8 +213,9 @@ function ConfiguredHangoutsLobby({ roomName }: HangoutsLobbyViewProps) {
     );
   }
 
-  // Wait for the hangouts session token. Surface which wallet to look at —
-  // HiveAuth in particular silently waits on a phone push otherwise.
+  // Wait for the hangouts session token. The page already painted
+  // "OpenPods Rooms". HiveAuth in particular silently waits on a phone push
+  // otherwise — surface which wallet to look at.
   if (sessionLoading || !sessionToken) {
     const currentProvider = aioha?.getCurrentProvider?.() ?? null;
     const signPrompt = isSnapie ? 'Signing in with Snapie…' : providerSignPrompt(currentProvider);

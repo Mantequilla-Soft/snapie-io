@@ -1,11 +1,10 @@
 import { Box, Text, Flex, Link, Spinner } from '@chakra-ui/react';
-import { extractMarkdownImages } from '@/lib/images/markdownImages';
+import { blogCardImageUrls, parseBlogMetadata } from '@/lib/blog/cardImages';
 import { Avatar } from '@/components/shared/Avatar';
 import { MoodBadgeIcon } from '@/components/shared/MoodBadgeIcon';
 import { useMoodBadges } from '@/hooks/useMoodBadges';
 import React, { useState, useMemo } from 'react';
 import { Discussion } from '@hiveio/dhive';
-import dynamic from 'next/dynamic';
 import { getPostDate } from '@/lib/utils/GetPostDate';
 import NextLink from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -13,6 +12,7 @@ import InteractionBar from '@/components/shared/InteractionBar';
 import TopicSearchBadge from '@/components/shared/TopicSearchBadge';
 import type { PostDiscoveryReason } from '@/lib/discovery/postInterestPool';
 import { decodeHtmlEntities } from '@/lib/utils/htmlEntities';
+import BlogCardHero from '@/components/blog/BlogCardHero';
 
 interface PostCardProps {
     post: Discussion & { discoveryReason?: PostDiscoveryReason };
@@ -21,44 +21,16 @@ interface PostCardProps {
     priorityImage?: boolean;
 }
 
-/** Fixed preview height — cards must not grow with portrait images or grid row stretch. */
-const CARD_IMAGE_HEIGHT = '200px';
-
-const PostCardCarousel = dynamic(() => import('./PostCardCarousel'), { ssr: false });
-
-function extractCardImages(rawBody: unknown, metadata: { image?: unknown }): string[] {
-    const fromBody = extractImagesFromBody(rawBody);
-    if (fromBody.length > 0) return fromBody;
-    return Array.isArray(metadata?.image)
-        ? metadata.image.filter((u: unknown): u is string => typeof u === 'string' && u.length > 0)
-        : [];
-}
-
-function extractImagesFromBody(rawBody: unknown): string[] {
-    if (typeof rawBody !== 'string' || !rawBody) return [];
-
-    const markdownImages = extractMarkdownImages(rawBody)
-        .map((img) => img.url)
-        .filter((url) => /^https?:\/\//i.test(url));
-    const htmlImages = Array.from(rawBody.matchAll(/<img\s+[^>]*src=["']([^"']*)["'][^>]*>/gi))
-        .map((match) => match[1]);
-    return [...markdownImages, ...htmlImages];
-}
-
 export default function PostCard({ post, compact = false, priorityImage = false }: PostCardProps) {
     const { title, author, body, json_metadata, created } = post;
     const postDate = getPostDate(created);
-    const metadata = useMemo(() => (
-        typeof json_metadata === 'object' && json_metadata !== null
-            ? json_metadata
-            : (() => { try { return JSON.parse(json_metadata || '{}'); } catch { return {}; } })()
-    ), [json_metadata]);
+    const metadata = useMemo(() => parseBlogMetadata(json_metadata), [json_metadata]);
     const safeBody = typeof body === 'string' ? body : '';
     const postHref = `/@${encodeURIComponent(author || '')}/${encodeURIComponent(post.permlink || '')}`;
     const router = useRouter();
     const [isNavigating, setIsNavigating] = useState(false);
     const { getEquippedBadge } = useMoodBadges();
-    const imageUrls = useMemo(() => extractCardImages(body, metadata), [body, metadata]);
+    const imageUrls = useMemo(() => blogCardImageUrls(body, metadata), [body, metadata]);
 
     function navigateToPost(e: React.MouseEvent) {
         e.preventDefault();
@@ -187,28 +159,15 @@ export default function PostCard({ post, compact = false, priorityImage = false 
                     </Text>
                 )}
             {imageUrls.length > 0 && !compact && (
-                <Box
-                    mt={2}
-                    w="100%"
-                    h={CARD_IMAGE_HEIGHT}
-                    maxH={CARD_IMAGE_HEIGHT}
-                    overflow="hidden"
-                    borderRadius="10px"
-                    sx={{
-                        '.swiper, .swiper-wrapper': { height: CARD_IMAGE_HEIGHT },
-                        '.swiper-slide': { height: CARD_IMAGE_HEIGHT, display: 'flex' },
-                    }}
-                >
-                    <PostCardCarousel
-                        imageUrls={imageUrls}
-                        visibleImages={visibleImages}
-                        postHref={postHref}
-                        title={title || ''}
-                        onNavigate={navigateToPost}
-                        onSlideChange={handleSlideChange}
-                        priorityFirst={priorityImage}
-                    />
-                </Box>
+                <BlogCardHero
+                    imageUrls={imageUrls}
+                    visibleImages={visibleImages}
+                    postHref={postHref}
+                    title={title || ''}
+                    onNavigate={navigateToPost}
+                    onSlideChange={handleSlideChange}
+                    priority={priorityImage}
+                />
             )}
         </Box>
 

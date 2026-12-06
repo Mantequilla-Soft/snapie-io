@@ -39,3 +39,27 @@
     flex-basis: 72px;
   }
 }
+
+/* Home right column. Same 300px as RightSideBar, reserved before the
+   sidebar chunk mounts. Phones keep it out of layout. 48em is Chakra's md. */
+.snapie-right-sidebar-slot {
+  display: none;
+  box-sizing: border-box;
+  flex-shrink: 0;
+}
+
+@media (min-width: 48em) {
+  .snapie-right-sidebar-slot {
+    display: block;
+    width: 300px;
+    flex: 0 0 300px;
+    align-self: flex-start;
+  }
+}
+
+.snapie-right-sidebar-bee {
+  display: block;
+  width: 170px;
+  height: 238px;
+  margin: 16px auto 0;
+}
