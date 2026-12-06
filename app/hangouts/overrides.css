@@ -12,3 +12,9 @@
 [data-hh-theme="dark"] .hh-lobby__header span {
   color: #f5f5f5 !important;
 }
+
+/* The server page owns the visible "OpenPods Rooms" heading. Hide the
+   copy RoomLobby paints so the document has one title. */
+.hh-lobby-body .hh-lobby__title {
+  display: none;
+}
