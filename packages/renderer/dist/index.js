@@ -372,7 +372,7 @@ function transform3SpeakContent(content) {
     return textOnly === clean || textOnly === fullUrl.trim();
   };
   content = content.replace(
-    /<a[^>]*href="(https?:\/\/3speak\.tv\/watch\?v=([^"&]+)[^"]*)"[^>]*>(.*?)<\/a>/g,
+    /<a[^>]*href="(https?:\/\/(?:www\.)?3speak\.tv\/(?:watch|shorts)\?v=([^"&]+)[^"]*)"[^>]*>(.*?)<\/a>/g,
     (match, fullUrl, videoId, innerHtml) => {
       if (!isAutoLinkedUrl(fullUrl, innerHtml)) return match;
       if (embeddedVideos.has(videoId)) return match;

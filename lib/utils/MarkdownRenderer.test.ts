@@ -167,6 +167,17 @@ describe('markdownRenderer embeds and sanitizing', () => {
         expect(html).toContain('alice/clip');
     });
 
+    it('turns a 3speak shorts url into a video iframe (#426)', () => {
+        for (const url of ['https://3speak.tv/shorts?v=pairmike/abtfwi75', 'https://www.3speak.tv/shorts?v=pairmike/abtfwi75']) {
+            const html = markdownRenderer(`Check this out\n\n${url}`);
+            expect(html).toContain('video-container');
+            expect(html).toContain('play.3speak.tv/watch?v=pairmike/abtfwi75');
+        }
+        // A labeled link is the author's choice: keep it a link.
+        const labeled = markdownRenderer('[my short](https://3speak.tv/shorts?v=pairmike/abtfwi75)');
+        expect(labeled).not.toContain('video-container');
+    });
+
     it('turns a youtube url into an embed iframe', () => {
         const html = markdownRenderer('https://www.youtube.com/watch?v=dQw4w9WgXcQ');
         expect(html).toContain('<iframe');

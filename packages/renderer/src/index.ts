@@ -442,9 +442,10 @@ function transform3SpeakContent(content: string): string {
         return textOnly === clean || textOnly === fullUrl.trim();
     };
 
-    // Handle LEGACY 3speak.tv URLs (without play. subdomain)
+    // Handle 3speak.tv site share links (without play. subdomain): watch and
+    // shorts (`3speak.tv/shorts?v=owner/permlink`), with or without www.
     content = content.replace(
-        /<a[^>]*href="(https?:\/\/3speak\.tv\/watch\?v=([^"&]+)[^"]*)"[^>]*>(.*?)<\/a>/g,
+        /<a[^>]*href="(https?:\/\/(?:www\.)?3speak\.tv\/(?:watch|shorts)\?v=([^"&]+)[^"]*)"[^>]*>(.*?)<\/a>/g,
         (match, fullUrl, videoId, innerHtml) => {
             if (!isAutoLinkedUrl(fullUrl, innerHtml)) return match;
             if (embeddedVideos.has(videoId)) return match;

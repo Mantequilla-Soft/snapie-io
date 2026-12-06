@@ -71,13 +71,13 @@ export default function CommunityCard({ tag, title, about, subscribers, topPosts
             <Flex gap={4}>
               <Text fontSize="xs" color="overlay.400">
                 <Text as="span" color="overlay.700" fontWeight="semibold">
-                  {subscribers?.toLocaleString()}
+                  {subscribers?.toLocaleString('en-US')}
                 </Text>{' '}
                 subscribers
               </Text>
               <Text fontSize="xs" color="overlay.400">
                 <Text as="span" color="overlay.700" fontWeight="semibold">
-                  {topPosts?.toLocaleString()}
+                  {topPosts?.toLocaleString('en-US')}
                 </Text>{' '}
                 posts
               </Text>

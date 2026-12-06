@@ -25,6 +25,15 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-11-29',
+    date: '2026-11-29',
+    title: 'Faster Explore, OpenPods, Shorts, and Leaderboard',
+    items: [
+      { type: 'improvement', text: 'Explore, OpenPods, Shorts, and the Leaderboard show their title in the first HTML, so phones start painting sooner instead of waiting on the app scripts.' },
+      { type: 'improvement', text: 'Explore communities and the Leaderboard board arrive with the page when the server already has them, so those lists do not start empty.' },
+    ],
+  },
+  {
     id: '2026-11-27',
     date: '2026-11-27',
     title: 'Steadier home, faster blog',

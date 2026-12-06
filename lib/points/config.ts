@@ -31,6 +31,10 @@ export const ITEM_MARKET_FEATURE_FLAG = process.env.NEXT_PUBLIC_ENABLE_POINTS_MA
 // the same points currency.
 export const GAMES_FEATURE_FLAG = process.env.NEXT_PUBLIC_ENABLE_GAMES === 'true';
 
+/** Rows painted on /leaderboard. Lives here so client components can read
+ *  the cap without importing the server loader (that import pulls mongoose). */
+export const LEADERBOARD_TOP_N = 100;
+
 function parseList(raw: string | undefined): string[] {
   return (raw || '')
     .split(',')
