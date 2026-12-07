@@ -25,6 +25,14 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-06',
+    date: '2026-12-06',
+    title: 'Clearer score-save errors',
+    items: [
+      { type: 'fix', text: 'When a game score cannot be saved, the message now says why (the run could not be verified, the score is over the game\'s limit, your session expired, or saving is down) instead of a generic error.' },
+    ],
+  },
+  {
     id: '2026-11-29',
     date: '2026-11-29',
     title: 'Faster Explore, OpenPods, Shorts, and Leaderboard',

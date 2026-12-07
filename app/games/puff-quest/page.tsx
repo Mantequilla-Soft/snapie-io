@@ -8,7 +8,7 @@ import { useCurrentUser } from '@/hooks/useCurrentUser';
 import { useLoginModal } from '@/contexts/LoginModalContext';
 import { usePointsSummary } from '@/hooks/usePointsSummary';
 import { GAMES_FEATURE_FLAG } from '@/lib/points/config';
-import { saveGameScore } from '@/lib/games/scoreClient';
+import { saveGameScore, scoreSaveErrorMessage, scoreStatusMessage } from '@/lib/games/scoreClient';
 import { useGameSessionTicket } from '@/hooks/useGameSessionTicket';
 import { notEnoughPointsToast } from '@/components/shared/NotEnoughPointsToast';
 import type { PuffQuestResult, PuffQuestEvent } from '@/components/games/puff-quest';
@@ -108,18 +108,19 @@ export default function PuffQuestPage() {
       } else {
         setSaveStatus('error');
         toast({
-          title: 'Error',
-          description: 'Could not save your score. Please try again.',
+          title: 'Score Not Saved',
+          description: scoreStatusMessage(result.status, 'puff-quest', lastResult.score),
           status: 'error',
           duration: 4000,
           isClosable: true,
         });
       }
     } catch (err) {
+      console.error('[games] save score failed', err);
       setSaveStatus('error');
       toast({
-        title: 'Error',
-        description: 'Could not save your score. Please try again.',
+        title: 'Score Not Saved',
+        description: scoreSaveErrorMessage(err),
         status: 'error',
         duration: 4000,
         isClosable: true,
