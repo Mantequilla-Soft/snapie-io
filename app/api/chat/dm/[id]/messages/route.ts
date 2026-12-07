@@ -18,6 +18,7 @@ import {
 } from '@/lib/chat/messages';
 import { extractMentions } from '@/lib/chat/mentions';
 import { sendDirectMessageToTokens } from '@/lib/chat/fcm';
+import { chatEventRecipients, chatWebhookEnabled, notifyChatWebhook } from '@/lib/chat/webhook';
 import mongoose from 'mongoose';
 
 export const GET = withChatAuth(async (req: NextRequest, { username, params }) => {
@@ -154,6 +155,20 @@ export const POST = withChatAuth(async (req, { username, params }) => {
       channelId: id,
       sender: username,
       content: validated.value,
+    }).catch(() => {});
+  }
+
+  // Another service's push (lib/chat/webhook.ts): not if the peer muted the sender.
+  if (chatWebhookEnabled() && !peerUser?.mutedUsers?.includes(username)) {
+    notifyChatWebhook({
+      kind: 'dm',
+      conversationId: id,
+      conversationName: null,
+      sender: username,
+      senderName: senderUser?.displayName || null,
+      recipients: chatEventRecipients([peer], username),
+      messageId: message._id.toString(),
+      at: new Date(message.createdAt).toISOString(),
     }).catch(() => {});
   }
 
