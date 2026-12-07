@@ -8,7 +8,7 @@ import { usePointsSummary } from '@/hooks/usePointsSummary';
 import { PointsSkippedNotice } from '@/components/games/PointsSkippedNotice';
 import { GAMES_FEATURE_FLAG } from '@/lib/points/config';
 import { SnapieJump } from '@/components/games/snapie-jump';
-import { saveGameScore } from '@/lib/games/scoreClient';
+import { saveGameScore, scoreSaveErrorMessage, scoreStatusMessage } from '@/lib/games/scoreClient';
 import { useGameSessionTicket } from '@/hooks/useGameSessionTicket';
 import { notEnoughPointsToast } from '@/components/shared/NotEnoughPointsToast';
 import type { SnapieResult, SnapieEvent } from '@/components/games/snapie-jump';
@@ -103,18 +103,19 @@ export default function SnapieJumpPage() {
       } else {
         setSaveStatus('error');
         toast({
-          title: 'Error',
-          description: 'Could not save your score. Please try again.',
+          title: 'Score Not Saved',
+          description: scoreStatusMessage(result.status, 'snapie-jump', lastResult.score),
           status: 'error',
           duration: 4000,
           isClosable: true,
         });
       }
     } catch (err) {
+      console.error('[games] save score failed', err);
       setSaveStatus('error');
       toast({
-        title: 'Error',
-        description: 'Could not save your score. Please try again.',
+        title: 'Score Not Saved',
+        description: scoreSaveErrorMessage(err),
         status: 'error',
         duration: 4000,
         isClosable: true,

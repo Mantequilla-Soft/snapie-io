@@ -1,7 +1,48 @@
 'use client';
 import { authenticatedFetch, POINTS_EARNED_EVENT, PointsEarnedDetail } from '@/lib/points/client';
 import { SubmitScoreStatus } from '@/lib/games/scoreService';
-import type { GameId } from '@/lib/games/config';
+import { GAME_MAX_SCORE, type GameId } from '@/lib/games/config';
+
+/** A save that failed for a reason the player should see. `message` is the
+ *  toast text; anything else thrown (network, bad JSON) gets the generic one. */
+export class ScoreSaveError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ScoreSaveError';
+  }
+}
+
+const GENERIC_SAVE_ERROR = 'Could not save your score. Please try again.';
+
+/** Toast text for an error thrown by saveGameScore. */
+export function scoreSaveErrorMessage(err: unknown): string {
+  return err instanceof ScoreSaveError ? err.message : GENERIC_SAVE_ERROR;
+}
+
+/** Toast text for a save the server answered but did not award or dedupe. */
+export function scoreStatusMessage(status: SubmitScoreStatus, gameId: GameId, score: number): string {
+  const max = GAME_MAX_SCORE[gameId];
+  if (status === 'invalid_score' && score > max) {
+    return `Scores above ${max.toLocaleString()} can't be saved for this game yet, so this run was not saved.`;
+  }
+  if (status === 'invalid_score') return 'This score could not be accepted, so it was not saved.';
+  return GENERIC_SAVE_ERROR;
+}
+
+function saveFailureMessage(status: number, body: { error?: string; reason?: string } | null): string {
+  switch (body?.error) {
+    case 'invalid_ticket':
+      return `This run could not be verified, so its score was not saved. Play again to save a new score.${
+        body.reason ? ` (${body.reason})` : ''
+      }`;
+    case 'not_enrolled':
+      return "This account isn't earning Snapie Points from games right now, so the score was not saved.";
+    case 'tickets_unavailable':
+      return 'Saving scores is temporarily unavailable. Please try again later.';
+  }
+  if (status === 401) return 'Your Snapie session expired. Log in again, then save your score.';
+  return `Could not save your score (error ${status}). Please try again.`;
+}
 
 export interface SaveScoreClientResult {
   status: SubmitScoreStatus;
@@ -29,7 +70,7 @@ export async function saveGameScore(
   ticket?: string | null,
 ): Promise<SaveScoreClientResult> {
   if (!result.sessionId) {
-    throw new Error('Game result missing sessionId');
+    throw new ScoreSaveError('This run has no session, so its score could not be saved. Play again to save a new score.');
   }
 
   const res = await authenticatedFetch(username, `/api/games/${gameId}/scores`, {
@@ -46,14 +87,11 @@ export async function saveGameScore(
       ticket: ticket ?? undefined,
     }),
   });
-  if (!res) throw new Error('Could not start a session to save this score. Please try again.');
-  if (res.status === 403) {
-    const err = (await res.json().catch(() => null)) as { error?: string } | null;
-    if (err?.error === 'invalid_ticket') {
-      throw new Error('This run could not be verified, so its score was not saved. Play again to save a new score.');
-    }
+  if (!res) throw new ScoreSaveError('Could not start a session to save this score. Please try again.');
+  if (!res.ok) {
+    const body = (await res.json().catch(() => null)) as { error?: string; reason?: string } | null;
+    throw new ScoreSaveError(saveFailureMessage(res.status, body));
   }
-  if (!res.ok) throw new Error('Could not save this score. Please try again.');
 
   const data = (await res.json()) as SaveScoreClientResult;
   if (data.status === 'awarded' && data.pointsAwarded > 0) {
