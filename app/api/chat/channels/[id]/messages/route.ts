@@ -4,6 +4,7 @@ import { Message } from '@/lib/db/models/Message';
 import { Channel } from '@/lib/db/models/Channel';
 import { sendChannelMessage, sendChannelMessageToTokens } from '@/lib/chat/fcm';
 import { ChatUser } from '@/lib/db/models/ChatUser';
+import { chatEventRecipients, chatWebhookEnabled, notifyChatWebhook } from '@/lib/chat/webhook';
 import {
   isRateLimited,
   validateMessageBody,
@@ -98,6 +99,51 @@ async function notifyAddressedMembers(
   await sendChannelMessageToTokens(tokens, payload);
 }
 
+/** Another service's push (lib/chat/webhook.ts), by the same rule as FCM above:
+ *  every member of a private group, in a public channel only the members the
+ *  message mentions or replies to; never anyone who muted or blocked the sender. */
+async function notifyChatEvent(
+  channel: { _id: unknown; name?: string | null; members?: string[]; conversationKind?: string; isPublic?: boolean },
+  sender: string,
+  mentions: string[],
+  replyToSender: string | null,
+  message: { _id: unknown; createdAt: Date }
+): Promise<void> {
+  const channelId = String(channel._id);
+  const isGroup = channel.conversationKind === 'group' && !channel.isPublic;
+  let recipients: string[];
+  if (isGroup) {
+    const members = Array.isArray(channel.members) ? channel.members : [];
+    const silenced = await ChatUser.find({
+      _id: { $in: members },
+      $or: [{ mutedUsers: sender }, { blockedUsers: sender }],
+    }).select({ _id: 1 });
+    recipients = chatEventRecipients(members, sender, silenced.map(u => String(u._id)));
+  } else {
+    const targets = chatEventRecipients([...mentions, ...(replyToSender ? [replyToSender] : [])], sender);
+    if (!targets.length) return;
+    const addressed = await ChatUser.find({
+      _id: { $in: targets },
+      channels: channelId,
+      blockedUsers: { $ne: sender },
+      mutedUsers: { $ne: sender },
+    }).select({ _id: 1 });
+    recipients = chatEventRecipients(addressed.map(u => String(u._id)), sender);
+  }
+  if (!recipients.length) return;
+  const senderUser = await ChatUser.findById(sender).select({ displayName: 1 });
+  await notifyChatWebhook({
+    kind: isGroup ? 'group' : 'mention',
+    conversationId: channelId,
+    conversationName: channel.name || null,
+    sender,
+    senderName: senderUser?.displayName || null,
+    recipients,
+    messageId: String(message._id),
+    at: new Date(message.createdAt).toISOString(),
+  });
+}
+
 export const POST = withChatAuth(async (req, { username, params }) => {
   if (isRateLimited(username)) {
     return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
@@ -147,6 +193,9 @@ export const POST = withChatAuth(async (req, { username, params }) => {
     sendChannelMessage(channelId, payload).catch(() => {});
   } else {
     notifyAddressedMembers(channelId, username, mentions, replyToSender, payload).catch(() => {});
+  }
+  if (chatWebhookEnabled()) {
+    notifyChatEvent(channel, username, mentions, replyToSender, message).catch(() => {});
   }
 
   return NextResponse.json({ message }, { status: 201 });
