@@ -61,6 +61,11 @@ const feedLcpLoader: ImageLoader = ({ src, quality }) => feedLcpImageUrl(src, qu
  */
 export const IMAGE_ASPECT_RATIO = 4 / 3;
 const FEED_IMAGE_SIZES = '(max-width: 600px) 100vw, 540px';
+/** Slot the card actually paints. Attributes, not `fill`, so the HTML has
+ *  width and height (Lighthouse unsized-images). CSS still stretches the
+ *  image over the 4/3 box. */
+const FEED_IMAGE_WIDTH = 540;
+const FEED_IMAGE_HEIGHT = Math.round(FEED_IMAGE_WIDTH / IMAGE_ASPECT_RATIO);
 
 /** Neutral tile in the same 4/3 box. No `<img>`, so a dead file does not
  *  flash the browser's broken-image icon or change the card height. */
@@ -104,7 +109,8 @@ const ImageWithFallback = memo(function ImageWithFallback({
       <NextImage
         src={resolved.src}
         alt={alt}
-        fill
+        width={FEED_IMAGE_WIDTH}
+        height={FEED_IMAGE_HEIGHT}
         sizes={FEED_IMAGE_SIZES}
         loader={immediate && !resolved.unoptimized ? feedLcpLoader : undefined}
         priority={load.priority}
@@ -113,6 +119,10 @@ const ImageWithFallback = memo(function ImageWithFallback({
         decoding={load.priority ? 'sync' : 'async'}
         unoptimized={resolved.unoptimized}
         style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
           objectFit: 'cover',
           ...(hiddenUntilLoad
             ? { opacity: isLoaded ? 1 : 0, transition: 'opacity 0.15s ease-out' }

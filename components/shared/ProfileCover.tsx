@@ -76,11 +76,12 @@ export default function ProfileCover({ url, alt, fallback, priority = false }: P
         <NextImage
           src={proxySrc}
           alt={alt}
-          fill
+          width={PROFILE_COVER_WIDTH}
+          height={200}
           priority={priority}
           sizes={priority ? '(max-width: 48em) 100vw, 1200px' : `${PROFILE_COVER_WIDTH}px`}
           loader={coverLoader}
-          style={{ objectFit: 'cover' }}
+          style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'cover' }}
           onError={() => setPhase('fallback')}
         />
       )}
