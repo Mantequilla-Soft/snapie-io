@@ -65,3 +65,7 @@ packages/*/dist/*.d.ts
 # playwright
 /test-results/
 /playwright-report/
+
+# pnpm is the package manager; keep npm/yarn lockfiles out
+package-lock.json
+yarn.lock
