@@ -40,6 +40,7 @@ import PatronBadge from '@/components/shared/PatronBadge';
 import WitnessBadge from '@/components/shared/WitnessBadge';
 import AccountBadges from './AccountBadges';
 import type { ProfileSeedAccount } from '@/lib/hive/profileSeed';
+import { PROFILE_POST_PAGE } from '@/lib/hive/profilePostSeed';
 import { parseHiveDate } from '@/lib/utils/hiveTimestamp';
 import ProfileCover from '@/components/shared/ProfileCover';
 import { useConversationUrl } from '@/hooks/useConversationUrl';
@@ -51,6 +52,18 @@ interface ProfilePageProps {
   initialProfile?: any;
   /** First snaps page with bodyHtml for the initial HTML. */
   initialSnaps?: ExtendedComment[];
+  /** First blog page, so the Posts tab is in the initial HTML. */
+  initialPosts?: any[];
+}
+
+function postCursor(username: string, list: { permlink?: string; created?: string }[]) {
+  const last = list[list.length - 1];
+  return {
+    author: username,
+    start_permlink: last?.permlink || '',
+    before_date: last?.created || new Date().toISOString().split('.')[0],
+    limit: PROFILE_POST_PAGE,
+  };
 }
 
 export default function ProfilePage({
@@ -58,6 +71,7 @@ export default function ProfilePage({
   initialAccount = null,
   initialProfile = null,
   initialSnaps = [],
+  initialPosts = [],
 }: ProfilePageProps) {
   const { username: user } = useCurrentUser();
   const { hiveAccount: fetchedAccount, isLoading, error } = useHiveAccount(username);
@@ -66,17 +80,15 @@ export default function ProfilePage({
   const [profileInfo, setProfileInfo] = useState<any>(initialProfile);
 
   // Posts tab state
-  const [posts, setPosts] = useState<any[]>([]);
-  const [hasMorePosts, setHasMorePosts] = useState(true);
+  const [posts, setPosts] = useState<any[]>(initialPosts);
+  const [hasMorePosts, setHasMorePosts] = useState(initialPosts.length >= PROFILE_POST_PAGE);
   const [isLoadingPosts, setIsLoadingPosts] = useState(false);
   const isFetching = useRef(false);
   const tag = process.env.NEXT_PUBLIC_HIVE_COMMUNITY_TAG;
-  const params = useRef({
-    author: username,
-    start_permlink: '',
-    before_date: new Date().toISOString().split('.')[0],
-    limit: 12,
-  });
+  const params = useRef(postCursor(username, initialPosts));
+  // The first paint already has this author's page. Don't wipe it, and don't
+  // ask Hive for another page when that page was short.
+  const preservePostSeed = useRef(initialPosts.length > 0 ? username : null);
 
   // Reblogs tab state — lazily loaded the first time the tab is opened (see
   // handleTabChange) so we don't hit the blog-feed API for visitors who never
@@ -183,17 +195,17 @@ export default function ProfilePage({
     }
   }
 
-  // Reset posts when username changes
+  // Reset posts when username changes. The server seed stays for the
+  // username it was loaded for.
   useEffect(() => {
-    setPosts([]);
-    setHasMorePosts(true);
-    isFetching.current = false;
-    params.current = {
-      author: username,
-      start_permlink: '',
-      before_date: new Date().toISOString().split('.')[0],
-      limit: 12,
-    };
+    if (preservePostSeed.current === username) {
+      preservePostSeed.current = null;
+    } else {
+      setPosts([]);
+      setHasMorePosts(true);
+      isFetching.current = false;
+      params.current = postCursor(username, []);
+    }
     // Reset reblogs too, so switching profiles re-fetches on next tab open.
     setReblogs([]);
     setHasMoreReblogs(true);
@@ -203,6 +215,9 @@ export default function ProfilePage({
   }, [username]);
 
   useEffect(() => {
+    if (params.current.start_permlink && params.current.author === username && posts.length < PROFILE_POST_PAGE) {
+      return;
+    }
     fetchPosts();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [username]);
@@ -448,7 +463,8 @@ export default function ProfilePage({
 
       {/* Tabs */}
       <Container maxW="container.lg" mt={3} px={0}>
-        <Tabs defaultIndex={0} colorScheme="blue" isLazy onChange={handleTabChange}>
+        {/* Not lazy: the Posts panel has to be in the first HTML for crawlers. */}
+        <Tabs defaultIndex={0} colorScheme="blue" onChange={handleTabChange}>
           <TabList px={4}>
             <Tab>Snaps</Tab>
             <Tab>Posts</Tab>

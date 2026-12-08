@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const loadSeed = vi.fn();
 const exists = vi.fn();
 const loadSnaps = vi.fn();
+const loadPosts = vi.fn();
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -19,6 +20,10 @@ vi.mock('@/lib/hive/profileSnapSeed', () => ({
   loadProfileSnapSeed: (...args: unknown[]) => loadSnaps(...args),
 }));
 
+vi.mock('@/lib/hive/profilePostSeed', () => ({
+  loadProfilePostSeed: (...args: unknown[]) => loadPosts(...args),
+}));
+
 vi.mock('@/components/profile/ProfilePage', () => ({
   default: function ProfilePage(props: unknown) {
     return props;
@@ -32,13 +37,17 @@ beforeEach(() => {
   exists.mockReset();
   loadSnaps.mockReset();
   loadSnaps.mockResolvedValue([]);
+  loadPosts.mockReset();
+  loadPosts.mockResolvedValue([]);
 });
 
 describe('ProfileView', () => {
   it('passes header seed and snap seed into ProfilePage', async () => {
     const snaps = [{ author: 'alice', permlink: 's1', body: 'hi', bodyHtml: '<p>hi</p>' }];
+    const posts = [{ author: 'alice', permlink: 'hello', title: 'Hello' }];
     loadSeed.mockResolvedValue({ account: { name: 'alice' }, profile: { name: 'alice' } });
     loadSnaps.mockResolvedValue(snaps);
+    loadPosts.mockResolvedValue(posts);
 
     const element = await ProfileView({ username: 'alice' });
     expect(element).toMatchObject({
@@ -47,6 +56,7 @@ describe('ProfileView', () => {
         initialAccount: { name: 'alice' },
         initialProfile: { name: 'alice' },
         initialSnaps: snaps,
+        initialPosts: posts,
       },
     });
     expect(exists).not.toHaveBeenCalled();
