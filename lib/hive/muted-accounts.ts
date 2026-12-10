@@ -1,6 +1,8 @@
 /**
  * Muted Accounts Manager
- * Combines community muted accounts with user's personal muted list.
+ * Combines community muted accounts, the shared blacklists served by the
+ * 3Speak checker (@hiveio's list and 3Speak's own comment mutes), and the
+ * user's personal muted list.
  * Caches the combined result per user in localStorage for 24 hours.
  */
 
@@ -8,6 +10,17 @@ import HiveClient from '@/lib/hive/hiveclient';
 import { withTimeout } from '@/lib/utils/withTimeout';
 
 const COMMUNITY_ROLE_TIMEOUT_MS = 5000;
+
+/** Shared blacklists, served by the checker so we don't hit the RPC node
+ *  for them. Each responds `{ names: string[], ... }`. */
+export const SHARED_BLACKLIST_URLS = [
+  'https://checker.3speak.tv/hive-blacklist', // @hiveio's list, loaded from Hive
+  'https://checker.3speak.tv/comment-mutes', // 3Speak's own list
+] as const;
+const SHARED_BLACKLIST_TIMEOUT_MS = 5000;
+/** A combined list built while a shared blacklist was unreachable is kept
+ *  in memory only, and only this long, so the next try picks it back up. */
+const PARTIAL_LIST_RETRY_MS = 5 * 60 * 1000;
 
 /**
  * Community-role mute, which applies to every visitor including crawlers.
@@ -86,6 +99,24 @@ class MutedAccountsManager {
         .map((r: [string, string, string]) => r[0]);
     }
     return [];
+  }
+
+  /**
+   * Fetch one shared blacklist from the checker. Returns null when it can't
+   * be loaded, so an outage there never takes down community and personal
+   * mutes with it.
+   */
+  private async fetchSharedBlacklist(url: string): Promise<string[] | null> {
+    try {
+      const res = await withTimeout(fetch(url), SHARED_BLACKLIST_TIMEOUT_MS);
+      if (!res.ok) return null;
+      const data = await res.json();
+      if (!data || !Array.isArray(data.names)) return null;
+      return data.names.filter((n: unknown): n is string => typeof n === 'string');
+    } catch (error) {
+      console.error(`Failed to fetch shared blacklist ${url}:`, error);
+      return null;
+    }
   }
 
   /**
@@ -269,17 +300,20 @@ class MutedAccountsManager {
     const owned: { current: Promise<Set<string>> | null } = { current: null };
     const promise = (async () => {
       try {
-        const fetches: Promise<string[]>[] = [this.fetchCommunityMutedList()];
-        if (username) {
-          fetches.push(this.fetchUserMutedList(username));
-        }
-
-        const results = await Promise.all(fetches);
+        const [community, personalList, shared] = await Promise.all([
+          this.fetchCommunityMutedList(),
+          username ? this.fetchUserMutedList(username) : Promise.resolve([] as string[]),
+          Promise.all(SHARED_BLACKLIST_URLS.map(url => this.fetchSharedBlacklist(url))),
+        ]);
+        const sharedComplete = shared.every(list => list !== null);
         const personal = username
-          ? new Set((results[1] ?? []).map(a => a.toLowerCase()))
+          ? new Set(personalList.map(a => a.toLowerCase()))
           : undefined;
         const combined = this.withPending(
-          new Set(results.flat().map(a => a.toLowerCase())),
+          new Set(
+            [...community, ...personalList, ...shared.flatMap(list => list ?? [])]
+              .map(a => a.toLowerCase()),
+          ),
           username,
           personal,
         );
@@ -288,6 +322,16 @@ class MutedAccountsManager {
         // flight. Return the list (including any mute that just succeeded)
         // but do not write the pre-clear snapshot back for 24 hours.
         if (this.epochOf(cacheKey) !== epochAtStart) {
+          return combined;
+        }
+
+        if (!sharedComplete) {
+          // Missing a shared blacklist: don't persist this for 24 hours.
+          // Back-date the in-memory entry so it expires after a short retry.
+          this.cache.set(cacheKey, {
+            accounts: combined,
+            timestamp: Date.now() - CACHE_DURATION + PARTIAL_LIST_RETRY_MS,
+          });
           return combined;
         }
 

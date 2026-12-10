@@ -48,7 +48,19 @@ function hiveMuteResponse(_api: string, method: string) {
   return [];
 }
 
+// Shared blacklists from the 3Speak checker. Empty by default so the Hive
+// tests below see only community + personal mutes.
+let sharedLists: Record<string, string[] | 'fail'> = {};
+const fetchMock = vi.fn(async (url: string) => {
+  const entry = sharedLists[url] ?? [];
+  if (entry === 'fail') throw new Error('checker unreachable');
+  return { ok: true, json: async () => ({ names: entry }) } as Response;
+});
+
 beforeEach(() => {
+  sharedLists = {};
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
   callMock.mockReset();
   callMock.mockImplementation(async (api: string, method: string) => hiveMuteResponse(api, method));
   process.env.NEXT_PUBLIC_HIVE_COMMUNITY_TAG = 'testtag';
@@ -60,6 +72,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.unstubAllGlobals();
   delete (global as any).window;
   delete (global as any).localStorage;
 });
@@ -224,6 +237,50 @@ describe('mutedAccountsManager.getMutedList', () => {
     const list = await manager.getMutedList('meno');
     expect(list.has('freshmute')).toBe(false);
     expect(localStorage.getItem('hive_pending_personal_mutes_meno')).toBeNull();
+  });
+});
+
+describe('mutedAccountsManager shared blacklists', () => {
+  const HIVEIO = 'https://checker.3speak.tv/hive-blacklist';
+  const THREESPEAK = 'https://checker.3speak.tv/comment-mutes';
+
+  it('merges both checker lists into the combined set, lowercased', async () => {
+    sharedLists = { [HIVEIO]: ['Hive.Notice', 'airdroprewards'], [THREESPEAK]: ['ai-agent-hunter'] };
+    const manager = await freshManager();
+    const list = await manager.getMutedList('meno');
+    expect(list.has('hive.notice')).toBe(true);
+    expect(list.has('airdroprewards')).toBe(true);
+    expect(list.has('ai-agent-hunter')).toBe(true);
+    expect(list.has('spambot')).toBe(true);
+    expect(list.has('personalfoe')).toBe(true);
+  });
+
+  it('applies to guests too (server pools use the no-username list)', async () => {
+    sharedLists = { [THREESPEAK]: ['ai-agent-hunter'] };
+    const manager = await freshManager();
+    expect(await manager.isMuted('ai-agent-hunter')).toBe(true);
+  });
+
+  it('keeps community and personal mutes when the checker is down, without persisting for 24h', async () => {
+    sharedLists = { [HIVEIO]: 'fail', [THREESPEAK]: ['ai-agent-hunter'] };
+    const manager = await freshManager();
+    const list = await manager.getMutedList('meno');
+    expect(list.has('spambot')).toBe(true);
+    expect(list.has('personalfoe')).toBe(true);
+    expect(list.has('ai-agent-hunter')).toBe(true);
+    expect(localStorage.getItem('hive_muted_accounts_meno')).toBeNull();
+
+    // Served from memory for now — no immediate refetch storm.
+    const fetchesAfterFirst = fetchMock.mock.calls.length;
+    await manager.getMutedList('meno');
+    expect(fetchMock.mock.calls.length).toBe(fetchesAfterFirst);
+  });
+
+  it('ignores a malformed checker response', async () => {
+    fetchMock.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ nope: 1 }) }) as Response);
+    const manager = await freshManager();
+    const list = await manager.getMutedList('meno');
+    expect(list.has('spambot')).toBe(true);
   });
 });
 
