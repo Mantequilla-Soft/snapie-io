@@ -86,6 +86,12 @@ export default function ProfilePage({
   const isFetching = useRef(false);
   const tag = process.env.NEXT_PUBLIC_HIVE_COMMUNITY_TAG;
   const params = useRef(postCursor(username, initialPosts));
+  // Tabs aren't lazy (the Posts panel must be in the first HTML), so the
+  // hidden panels stay mounted. Their InfiniteScrolls all watch the same
+  // scrollableDiv and don't check their own visibility, so only the active
+  // one may load more, and Snaps/Reblogs render only while selected, as
+  // isLazy did.
+  const [activeTab, setActiveTab] = useState(0);
   // The first paint already has this author's page. Don't wipe it, and don't
   // ask Hive for another page when that page was short.
   const preservePostSeed = useRef(initialPosts.length > 0 ? username : null);
@@ -189,6 +195,7 @@ export default function ProfilePage({
 
   // Load reblogs the first time the Reblogs tab (index 2) is opened.
   function handleTabChange(index: number) {
+    setActiveTab(index);
     if (index === 2 && !reblogsLoaded.current) {
       reblogsLoaded.current = true;
       fetchReblogs();
@@ -215,7 +222,9 @@ export default function ProfilePage({
   }, [username]);
 
   useEffect(() => {
-    if (params.current.start_permlink && params.current.author === username && posts.length < PROFILE_POST_PAGE) {
+    // Seeded for this author: the first page is already here. Infinite
+    // scroll asks for page 2 when the visitor actually gets there.
+    if (params.current.start_permlink && params.current.author === username) {
       return;
     }
     fetchPosts();
@@ -474,7 +483,7 @@ export default function ProfilePage({
           <TabPanels>
             {/* Snaps tab */}
             <TabPanel px={0} pt={2}>
-              {conversation ? (
+              {activeTab !== 0 ? null : conversation ? (
                 <Conversation
                   comment={conversation}
                   setConversation={setConversation}
@@ -504,7 +513,7 @@ export default function ProfilePage({
               <InfiniteScroll
                 dataLength={posts.length}
                 next={fetchPosts}
-                hasMore={hasMorePosts}
+                hasMore={hasMorePosts && activeTab === 1}
                 scrollableTarget="scrollableDiv"
                 loader={
                   <Box display="flex" justifyContent="center" alignItems="center" py={8}>
@@ -518,24 +527,28 @@ export default function ProfilePage({
 
             {/* Reblogs tab */}
             <TabPanel px={0}>
-              {!isLoadingReblogs && visibleReblogs.length === 0 && !hasMoreReblogs && (
-                <Box textAlign="center" mt={8} color="gray.500">
-                  <Text fontSize="lg">No reblogs yet.</Text>
-                </Box>
+              {activeTab === 2 && (
+                <>
+                  {!isLoadingReblogs && visibleReblogs.length === 0 && !hasMoreReblogs && (
+                    <Box textAlign="center" mt={8} color="gray.500">
+                      <Text fontSize="lg">No reblogs yet.</Text>
+                    </Box>
+                  )}
+                  <InfiniteScroll
+                    dataLength={visibleReblogs.length}
+                    next={fetchReblogs}
+                    hasMore={hasMoreReblogs}
+                    scrollableTarget="scrollableDiv"
+                    loader={
+                      <Box display="flex" justifyContent="center" alignItems="center" py={8}>
+                        <Spinner size="xl" color="primary" />
+                      </Box>
+                    }
+                  >
+                    {visibleReblogs.length > 0 && <PostGrid posts={visibleReblogs} columns={3} />}
+                  </InfiniteScroll>
+                </>
               )}
-              <InfiniteScroll
-                dataLength={visibleReblogs.length}
-                next={fetchReblogs}
-                hasMore={hasMoreReblogs}
-                scrollableTarget="scrollableDiv"
-                loader={
-                  <Box display="flex" justifyContent="center" alignItems="center" py={8}>
-                    <Spinner size="xl" color="primary" />
-                  </Box>
-                }
-              >
-                {visibleReblogs.length > 0 && <PostGrid posts={visibleReblogs} columns={3} />}
-              </InfiniteScroll>
             </TabPanel>
           </TabPanels>
         </Tabs>

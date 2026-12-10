@@ -23,16 +23,11 @@ const nextConfig = {
             },
             // www.snapie.io is this same Next app (Cloudflare proxies it).
             // Send it to the apex so the host is not a second copy of every URL.
+            // `:path*` also matches `/`, so this one rule covers the root.
             {
                 source: '/:path*',
                 has: [{ type: 'host', value: 'www.snapie.io' }],
                 destination: 'https://snapie.io/:path*',
-                permanent: true,
-            },
-            {
-                source: '/',
-                has: [{ type: 'host', value: 'www.snapie.io' }],
-                destination: 'https://snapie.io',
                 permanent: true,
             },
         ];
