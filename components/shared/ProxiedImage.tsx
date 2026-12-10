@@ -40,7 +40,10 @@ export default function ProxiedImage({
     <NextImage
       src={resolved.src}
       alt={alt}
-      fill
+      // The parent is the box. These attributes are the image's own size in
+      // the HTML; the style below still covers that box.
+      width={640}
+      height={360}
       sizes={sizes}
       // `priority` no longer sets fetchpriority on its own in this Next
       // version. The LCP photo needs both, or the browser queues it behind
@@ -49,7 +52,7 @@ export default function ProxiedImage({
       fetchPriority={priority ? 'high' : undefined}
       loading={priority ? 'eager' : undefined}
       unoptimized={resolved.unoptimized}
-      style={{ objectFit }}
+      style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit }}
       onError={() => {
         setFailed(true);
         onError?.();

@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const loadSeed = vi.fn();
 const exists = vi.fn();
 const loadSnaps = vi.fn();
+const loadPosts = vi.fn();
+const communityMuted = vi.fn();
 
 vi.mock('next/navigation', () => ({
   notFound: () => {
@@ -19,6 +21,14 @@ vi.mock('@/lib/hive/profileSnapSeed', () => ({
   loadProfileSnapSeed: (...args: unknown[]) => loadSnaps(...args),
 }));
 
+vi.mock('@/lib/hive/profilePostSeed', () => ({
+  loadProfilePostSeed: (...args: unknown[]) => loadPosts(...args),
+}));
+
+vi.mock('@/lib/hive/muted-accounts', () => ({
+  isCommunityRoleMuted: (...args: unknown[]) => communityMuted(...args),
+}));
+
 vi.mock('@/components/profile/ProfilePage', () => ({
   default: function ProfilePage(props: unknown) {
     return props;
@@ -32,13 +42,19 @@ beforeEach(() => {
   exists.mockReset();
   loadSnaps.mockReset();
   loadSnaps.mockResolvedValue([]);
+  loadPosts.mockReset();
+  loadPosts.mockResolvedValue([]);
+  communityMuted.mockReset();
+  communityMuted.mockResolvedValue(false);
 });
 
 describe('ProfileView', () => {
   it('passes header seed and snap seed into ProfilePage', async () => {
     const snaps = [{ author: 'alice', permlink: 's1', body: 'hi', bodyHtml: '<p>hi</p>' }];
+    const posts = [{ author: 'alice', permlink: 'hello', title: 'Hello' }];
     loadSeed.mockResolvedValue({ account: { name: 'alice' }, profile: { name: 'alice' } });
     loadSnaps.mockResolvedValue(snaps);
+    loadPosts.mockResolvedValue(posts);
 
     const element = await ProfileView({ username: 'alice' });
     expect(element).toMatchObject({
@@ -47,6 +63,7 @@ describe('ProfileView', () => {
         initialAccount: { name: 'alice' },
         initialProfile: { name: 'alice' },
         initialSnaps: snaps,
+        initialPosts: posts,
       },
     });
     expect(exists).not.toHaveBeenCalled();
@@ -73,6 +90,17 @@ describe('ProfileView', () => {
     exists.mockResolvedValue('unknown');
     expect(await ProfileView({ username: 'alice' })).toMatchObject({
       props: { username: 'alice', initialAccount: null },
+    });
+  });
+
+  it.each([true, 'unknown'] as const)('leaves snaps and posts out of the HTML when the community mute is %s', async (muted) => {
+    loadSeed.mockResolvedValue({ account: { name: 'spammer' }, profile: { name: 'spammer' } });
+    loadSnaps.mockResolvedValue([{ author: 'spammer', permlink: 's1' }]);
+    loadPosts.mockResolvedValue([{ author: 'spammer', permlink: 'p1' }]);
+    communityMuted.mockResolvedValue(muted);
+
+    expect(await ProfileView({ username: 'spammer' })).toMatchObject({
+      props: { username: 'spammer', initialAccount: { name: 'spammer' }, initialSnaps: [], initialPosts: [] },
     });
   });
 });
