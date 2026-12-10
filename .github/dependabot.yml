@@ -1,0 +1,88 @@
+# Dependabot version updates.
+#
+# All PRs target `staging` (feature/fix PRs never go straight to `main`).
+# Note: Dependabot *security* updates ignore `target-branch` and always open
+# against the default branch (`main`) — retarget those to `staging` by hand.
+#
+# Updates are grouped so a normal week produces a handful of PRs rather than
+# one per package. Major bumps still get their own PR each, since those are
+# the ones that need reading.
+version: 2
+
+updates:
+  # App + workspace packages (pnpm workspace rooted at /)
+  - package-ecosystem: "npm"
+    directory: "/"
+    target-branch: "staging"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/New_York"
+    open-pull-requests-limit: 10
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore(deps)"
+      prefix-development: "chore(deps-dev)"
+    groups:
+      # Our own packages ship often; keep them in one quick-to-merge PR.
+      snapie:
+        patterns:
+          - "@snapie/*"
+      hive:
+        patterns:
+          - "@aioha/*"
+          - "@hiveio/*"
+        update-types:
+          - "minor"
+          - "patch"
+      production:
+        dependency-type: "production"
+        update-types:
+          - "minor"
+          - "patch"
+      development:
+        dependency-type: "development"
+        update-types:
+          - "minor"
+          - "patch"
+    ignore:
+      # Pinned in pnpm-workspace.yaml overrides on purpose (jsdom 27+ breaks
+      # SSR sanitization; see the comment there).
+      - dependency-name: "jsdom"
+        update-types: ["version-update:semver-major"]
+      # engines.node is pinned to 22; bump deliberately, not via Dependabot.
+      - dependency-name: "@types/node"
+        update-types: ["version-update:semver-major"]
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "staging"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/New_York"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "ci"
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "docker"
+    directory: "/"
+    target-branch: "staging"
+    schedule:
+      interval: "monthly"
+    labels:
+      - "dependencies"
+    commit-message:
+      prefix: "chore(docker)"
+    ignore:
+      # Base image tracks the engines.node pin (22).
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
