@@ -107,15 +107,26 @@ class MutedAccountsManager {
    * mutes with it.
    */
   private async fetchSharedBlacklist(url: string): Promise<string[] | null> {
+    // The timer covers the body read too: a response whose headers arrive
+    // but whose body stalls would otherwise hang getMutedList's in-flight
+    // lock forever. Abort so the stalled request doesn't linger either.
+    const controller = new AbortController();
     try {
-      const res = await withTimeout(fetch(url), SHARED_BLACKLIST_TIMEOUT_MS);
-      if (!res.ok) return null;
-      const data = await res.json();
-      if (!data || !Array.isArray(data.names)) return null;
-      return data.names.filter((n: unknown): n is string => typeof n === 'string');
+      return await withTimeout(
+        (async () => {
+          const res = await fetch(url, { signal: controller.signal });
+          if (!res.ok) return null;
+          const data = await res.json();
+          if (!data || !Array.isArray(data.names)) return null;
+          return data.names.filter((n: unknown): n is string => typeof n === 'string');
+        })(),
+        SHARED_BLACKLIST_TIMEOUT_MS,
+      );
     } catch (error) {
       console.error(`Failed to fetch shared blacklist ${url}:`, error);
       return null;
+    } finally {
+      controller.abort();
     }
   }
 
@@ -299,11 +310,16 @@ class MutedAccountsManager {
     const epochAtStart = this.epochOf(cacheKey);
     const owned: { current: Promise<Set<string>> | null } = { current: null };
     const promise = (async () => {
+      // Never rejects (each list fails soft), so the error path below can
+      // still use whatever loaded when a Hive call fails.
+      const sharedPromise = Promise.all(
+        SHARED_BLACKLIST_URLS.map(url => this.fetchSharedBlacklist(url)),
+      );
       try {
         const [community, personalList, shared] = await Promise.all([
           this.fetchCommunityMutedList(),
           username ? this.fetchUserMutedList(username) : Promise.resolve([] as string[]),
-          Promise.all(SHARED_BLACKLIST_URLS.map(url => this.fetchSharedBlacklist(url))),
+          sharedPromise,
         ]);
         const sharedComplete = shared.every(list => list !== null);
         const personal = username
@@ -341,17 +357,21 @@ class MutedAccountsManager {
         return combined;
       } catch (error) {
         console.error('Failed to fetch muted list:', error);
+        const sharedNames = (await sharedPromise)
+          .flatMap(list => list ?? [])
+          .map(a => a.toLowerCase());
         if (this.epochOf(cacheKey) !== epochAtStart) {
-          return this.withPending(new Set(), username);
+          return this.withPending(new Set(sharedNames), username);
         }
         // Return expired cache if available rather than empty set
         const stale = this.loadFromStorage(username, true);
         if (stale) {
+          sharedNames.forEach(name => stale.accounts.add(name));
           this.withPending(stale.accounts, username);
           this.cache.set(cacheKey, stale);
           return stale.accounts;
         }
-        return this.withPending(new Set(), username);
+        return this.withPending(new Set(sharedNames), username);
       } finally {
         if (this.loading.get(cacheKey) === owned.current) {
           this.loading.delete(cacheKey);

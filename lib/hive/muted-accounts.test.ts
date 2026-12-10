@@ -276,6 +276,52 @@ describe('mutedAccountsManager shared blacklists', () => {
     expect(fetchMock.mock.calls.length).toBe(fetchesAfterFirst);
   });
 
+  it('gives up on a checker response whose body stalls, without wedging the list', async () => {
+    vi.useFakeTimers();
+    try {
+      fetchMock.mockImplementationOnce(async () => ({
+        ok: true,
+        json: () => new Promise(() => {}), // headers arrived, body never does
+      }) as unknown as Response);
+      const manager = await freshManager();
+      const pending = manager.getMutedList('meno');
+      await vi.advanceTimersByTimeAsync(5000);
+      const list = await pending;
+      expect(list.has('spambot')).toBe(true);
+      expect(list.has('personalfoe')).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still applies the checker lists when the Hive calls fail', async () => {
+    sharedLists = { [HIVEIO]: ['hive.notice'], [THREESPEAK]: ['ai-agent-hunter'] };
+    callMock.mockRejectedValue(new Error('node unreachable'));
+    const manager = await freshManager();
+    const list = await manager.getMutedList('meno');
+    expect(list.has('hive.notice')).toBe(true);
+    expect(list.has('ai-agent-hunter')).toBe(true);
+  });
+
+  it('refetches a partial list after the short retry window', async () => {
+    vi.useFakeTimers();
+    try {
+      sharedLists = { [HIVEIO]: 'fail' };
+      const manager = await freshManager();
+      await manager.getMutedList('meno');
+      const fetchesAfterFirst = fetchMock.mock.calls.length;
+
+      sharedLists = { [HIVEIO]: ['hive.notice'] };
+      vi.advanceTimersByTime(5 * 60 * 1000 + 1);
+      const list = await manager.getMutedList('meno');
+      expect(fetchMock.mock.calls.length).toBeGreaterThan(fetchesAfterFirst);
+      expect(list.has('hive.notice')).toBe(true);
+      expect(localStorage.getItem('hive_muted_accounts_meno')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('ignores a malformed checker response', async () => {
     fetchMock.mockImplementationOnce(async () => ({ ok: true, json: async () => ({ nope: 1 }) }) as Response);
     const manager = await freshManager();
