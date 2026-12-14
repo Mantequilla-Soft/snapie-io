@@ -43,6 +43,10 @@ const nextConfig = {
     images: {
         // AVIF when the browser asks for it, WebP otherwise. Sharp (a
         // production dependency) does the encode inside /_next/image.
+        // Drop 1920/2048/3840. A 540px card on a 3x screen was requesting
+        // w=1920, and that encode took about 5s. Feed photos no longer use
+        // this optimizer; covers and other next/image callers still do.
+        deviceSizes: [640, 750, 828, 1080, 1200, 1280],
         formats: ['image/avif', 'image/webp'],
         // Fixed partner hosts only. Do not add hostname: '**' — that would
         // let the optimizer fetch whatever URL a client passes. Feed images

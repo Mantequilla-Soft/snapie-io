@@ -1,6 +1,6 @@
 import { separateContent } from '@/lib/utils/snapUtils';
 import { withTimeout } from '@/lib/utils/withTimeout';
-import { resolveFeedImageSrc } from '@/lib/images/feedImageSrc';
+import { FEED_DISPLAY_WIDTH, resolveDisplayImageSrc } from '@/lib/images/feedImageSrc';
 
 /**
  * Home-feed LCP choice.
@@ -253,12 +253,18 @@ export function listFirstScreenLcpCandidates(bodies: Array<string | null | undef
     if (!isPlainFeedImageMedia(media)) return;
     const rawUrl = firstVisibleFeedImageUrl(media);
     if (!rawUrl) return;
-    const resolved = resolveFeedImageSrc(rawUrl);
-    if (!resolved || resolved.unoptimized) return;
+    const resolved = resolveDisplayImageSrc(rawUrl, FEED_DISPLAY_WIDTH);
+    // Skip a local path that is neither the resized /img file nor the proxy.
+    // GIFs stay on the proxy and must remain candidates so they can be deferred.
+    if (!resolved) return;
+    const preloadable = resolved.src.startsWith('/img/')
+      || resolved.src.startsWith('/api/image-proxy?')
+      || resolved.src.startsWith('https://');
+    if (!preloadable) return;
     candidates.push({
       rawUrl,
       src: resolved.src,
-      optimizerUrl: feedLcpImageUrl(resolved.src),
+      optimizerUrl: resolved.unoptimized ? resolved.src : feedLcpImageUrl(resolved.src),
       bodyIndex,
     });
   });

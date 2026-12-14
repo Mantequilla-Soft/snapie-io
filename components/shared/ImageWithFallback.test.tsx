@@ -2,6 +2,7 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { render, screen, fireEvent, cleanup } from '@testing-library/react';
 import { createElement } from 'react';
+import { cachedDisplayImagePath, FEED_DISPLAY_WIDTH } from '@/lib/images/feedImageSrc';
 import ImageWithFallback from './ImageWithFallback';
 
 afterEach(() => cleanup());
@@ -33,10 +34,10 @@ describe('ImageWithFallback', () => {
     const { container } = render(createElement(ImageWithFallback, { url: 'https://example.com/pic.jpg', alt: 'a photo' }));
     const img = container.querySelector('img');
     expect(img).not.toBeNull();
-    // next/image optimizes a same-origin proxy URL, not the raw remote host.
+    // Other hosts are a same-origin /img file, not a 1920px optimizer URL.
     const src = decodedSrc(img);
-    expect(src).toContain('/api/image-proxy?url=');
-    expect(src).toContain('https://example.com/pic.jpg');
+    expect(src).toContain(cachedDisplayImagePath('https://example.com/pic.jpg', FEED_DISPLAY_WIDTH));
+    expect(src).not.toContain('/_next/image');
     expect(img?.getAttribute('alt')).toBe('a photo');
     expect(img?.getAttribute('loading')).toBe('eager');
     expect(img?.getAttribute('fetchpriority')).not.toBe('low');
@@ -66,7 +67,8 @@ describe('ImageWithFallback', () => {
     expect(img?.getAttribute('loading')).toBe('eager');
     expect(img?.getAttribute('fetchpriority')).toBe('high');
     expect(img?.getAttribute('decoding')).toBe('sync');
-    expect(img?.getAttribute('src') ?? '').toContain('w=640');
+    expect(img?.getAttribute('src') ?? '').toContain('https://images.hive.blog/640x0/https://images.hive.blog/photo.webp');
+    expect(img?.getAttribute('src') ?? '').not.toContain('/_next/image');
     expect(img?.getAttribute('style') ?? '').not.toContain('opacity: 0');
     expect(container.querySelector('[class*="chakra-skeleton"]')).toBeNull();
   });
@@ -93,11 +95,8 @@ describe('ImageWithFallback', () => {
     const img = container.querySelector('img');
     expect(img).not.toBeNull();
     const src = img?.getAttribute('src') ?? '';
-    const decoded = decodedSrc(img);
-    expect(src).toContain('/_next/image');
-    expect(src).toContain('w=640');
-    expect(decoded).toContain('/api/image-proxy?url=');
-    expect(decoded).toContain('https://example.com/pic.jpg');
+    expect(src).toContain(cachedDisplayImagePath('https://example.com/pic.jpg', FEED_DISPLAY_WIDTH));
+    expect(src).not.toContain('/_next/image');
     expect(img?.getAttribute('fetchpriority')).toBe('high');
     expect(img?.getAttribute('loading')).not.toBe('lazy');
     expect(img?.getAttribute('decoding')).toBe('sync');
@@ -112,7 +111,8 @@ describe('ImageWithFallback', () => {
       painted: true,
     }));
     const img = container.querySelector('img');
-    expect(img?.getAttribute('src') ?? '').toContain('w=640');
+    expect(img?.getAttribute('src') ?? '').toContain('/img/640/');
+    expect(img?.getAttribute('src') ?? '').not.toContain('/_next/image');
     expect(img?.getAttribute('fetchpriority')).not.toBe('high');
     expect(img?.getAttribute('style') ?? '').not.toContain('opacity: 0');
     expect(container.querySelector('[class*="chakra-skeleton"]')).toBeNull();

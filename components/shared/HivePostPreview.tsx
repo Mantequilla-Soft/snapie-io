@@ -182,7 +182,7 @@ export default function HivePostPreview({ author, permlink }: HivePostPreviewPro
         <HStack spacing={3} align="start">
           {postData.image && (
             <Box position="relative" boxSize="80px" flexShrink={0} borderRadius="md" overflow="hidden">
-              <ProxiedImage url={postData.image} alt={postData.title} sizes="80px" />
+              <ProxiedImage url={postData.image} alt={postData.title} sizes="80px" displayWidth={320} />
             </Box>
           )}
           <VStack align="start" flex={1} spacing={1}>

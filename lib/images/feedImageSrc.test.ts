@@ -1,5 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { IMAGE_PROXY_PATH, resolveFeedImageSrc } from './feedImageSrc';
+import {
+    cachedDisplayImagePath,
+    FEED_DISPLAY_WIDTH,
+    IMAGE_PROXY_PATH,
+    parseCachedDisplayImagePath,
+    resolveDisplayImageSrc,
+    resolveFeedImageSrc,
+} from './feedImageSrc';
 
 describe('resolveFeedImageSrc', () => {
     it('rewrites an absolute http(s) image onto the same-origin proxy', () => {
@@ -65,5 +72,55 @@ describe('resolveFeedImageSrc', () => {
             src: `${IMAGE_PROXY_PATH}?url=${encodeURIComponent('https://10.example.com/a.jpg')}`,
             unoptimized: false,
         });
+    });
+});
+
+describe('resolveDisplayImageSrc', () => {
+    const hiveFile = 'https://images.hive.blog/DQmf1hNe/20261209_091259.jpg';
+
+    it('loads a Hive photo from the Hive CDN at the card width', () => {
+        expect(resolveDisplayImageSrc(hiveFile)).toEqual({
+            src: `https://images.hive.blog/${FEED_DISPLAY_WIDTH}x0/${hiveFile}`,
+            unoptimized: true,
+        });
+    });
+
+    it('does not wrap an avatar, a GIF, or an already-sized Hive URL', () => {
+        const avatar = 'https://images.hive.blog/u/meno/avatar/sm';
+        expect(resolveDisplayImageSrc(avatar)?.src).toBe(avatar);
+        const gif = 'https://images.hive.blog/anim.gif';
+        expect(resolveDisplayImageSrc(gif)?.src).toBe(gif);
+        const sized = `https://images.hive.blog/640x0/${hiveFile}`;
+        expect(resolveDisplayImageSrc(sized)?.src).toBe(sized);
+    });
+
+    it('sends another host to /img at 640px and round-trips the token', () => {
+        const original = 'https://i.ecency.com/photo.jpg';
+        const resolved = resolveDisplayImageSrc(original);
+        expect(resolved).toEqual({
+            src: cachedDisplayImagePath(original, FEED_DISPLAY_WIDTH),
+            unoptimized: true,
+        });
+        const path = resolved!.src;
+        const file = path.split('/').pop()!;
+        expect(parseCachedDisplayImagePath(String(FEED_DISPLAY_WIDTH), file)).toEqual({
+            original,
+            width: FEED_DISPLAY_WIDTH,
+            ext: 'jpg',
+        });
+        expect(resolveDisplayImageSrc(path)).toEqual(resolved);
+    });
+
+    it('keeps a GIF on the proxy so a resize cannot drop frames', () => {
+        const gif = 'https://media.giphy.com/media/abc/giphy.gif';
+        expect(resolveDisplayImageSrc(gif)).toEqual({
+            src: `${IMAGE_PROXY_PATH}?url=${encodeURIComponent(gif)}`,
+            unoptimized: true,
+        });
+    });
+
+    it('still refuses a private host', () => {
+        expect(resolveDisplayImageSrc('http://127.0.0.1/secret.jpg')).toBeNull();
+        expect(resolveDisplayImageSrc('http://169.254.169.254/latest/meta-data')).toBeNull();
     });
 });

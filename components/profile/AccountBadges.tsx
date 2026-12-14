@@ -33,6 +33,7 @@ export default function AccountBadges({ username }: AccountBadgesProps) {
                 url={badge.image}
                 alt={badge.name}
                 sizes="36px"
+                displayWidth={320}
                 onError={() => setFailed((prev) => new Set(prev).add(badge.account))}
               />
             </Box>

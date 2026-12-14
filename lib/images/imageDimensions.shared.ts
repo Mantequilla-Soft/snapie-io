@@ -3,7 +3,7 @@
  * (`imageDimensions.ts`) from client components — it pulls in sharp and the
  * proxy's Node SSRF stack.
  */
-import { IMAGE_PROXY_PATH } from '@/lib/images/feedImageSrc';
+import { IMAGE_PROXY_PATH, originalUrlFromDisplaySrc } from '@/lib/images/feedImageSrc';
 
 export type ImageSize = { width: number; height: number };
 export type ImageSizeMap = Record<string, ImageSize>;
@@ -53,7 +53,10 @@ export function extractOriginalImageUrls(html: string): string[] {
     if (classList(tag).some((name) => name.includes('hivemoji'))) continue;
     const src = attr(tag, 'src');
     if (!src) continue;
-    const original = originalUrlFromProxySrc(decodeHtml(src));
+    const decoded = decodeHtml(src);
+    const original = originalUrlFromProxySrc(decoded)
+      ?? originalUrlFromDisplaySrc(decoded)
+      ?? (decoded.startsWith('https://images.hive.blog/') ? decoded : null);
     if (!original || seen.has(original)) continue;
     seen.add(original);
     urls.push(original);

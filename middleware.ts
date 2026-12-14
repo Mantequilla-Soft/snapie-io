@@ -23,7 +23,7 @@ function isAllowedOrigin(origin: string): boolean {
 // this list in sync with the app/ directory.
 export const TOP_LEVEL_ROUTES = [
   'api', 'blog', 'changelog', 'chat', 'compose', 'edit', 'explore', 'factory',
-  'games', 'hangouts', 'join', 'leaderboard', 'profile', 'settings', 'shorts',
+  'games', 'hangouts', 'img', 'join', 'leaderboard', 'profile', 'settings', 'shorts',
   'support', 'test-sanitize', 'wallet',
 ];
 

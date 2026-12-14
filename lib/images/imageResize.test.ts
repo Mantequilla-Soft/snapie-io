@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import sharp from 'sharp';
-import { parseProxyWidth, resizeImageBuffer } from './imageResize';
+import { DISPLAY_IMAGE_WIDTHS } from './feedImageSrc';
+import { parseProxyWidth, PROXY_RESIZE_WIDTHS, resizeImageBuffer } from './imageResize';
 
 async function png(width: number, height: number): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: '#123456' } }).png().toBuffer();
@@ -13,6 +14,7 @@ describe('parseProxyWidth', () => {
     expect(parseProxyWidth('100')).toBeNull();
     expect(parseProxyWidth('640x')).toBeNull();
     expect(parseProxyWidth(null)).toBeNull();
+    expect([...DISPLAY_IMAGE_WIDTHS]).toEqual([...PROXY_RESIZE_WIDTHS]);
   });
 });
 

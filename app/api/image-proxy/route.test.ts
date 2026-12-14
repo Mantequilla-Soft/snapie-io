@@ -84,6 +84,7 @@ describe('GET /api/image-proxy', () => {
         const res = await call(`/api/image-proxy?url=${encodeURIComponent('https://cdn.discordapp.com/a.png')}`);
         expect(res.status).toBe(200);
         expect(res.headers.get('content-type')).toBe('image/jpeg');
+        expect(res.headers.get('cdn-cache-control')).toBe('public, max-age=86400');
         expect(res.headers.get('x-image-proxy-fallback')).toBe('hive');
     });
 

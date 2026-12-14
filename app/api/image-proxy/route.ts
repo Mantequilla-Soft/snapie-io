@@ -1,16 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkRateLimit, trustedClientIp, type RateLimitEntry } from '@/lib/http/rateLimit';
+import { trustedClientIp } from '@/lib/http/rateLimit';
 import { fetchProxiedImage, ImageProxyError, probeProxiedImage } from '@/lib/images/imageProxy';
+import { allowImageFetch } from '@/lib/images/imageRequestLimit';
 import { parseProxyWidth, resizeImageBuffer } from '@/lib/images/imageResize';
 
 export const runtime = 'nodejs';
-
-// In-memory IP limiter — resets on cold start. Keyed on the trusted client IP
-// (see lib/http/rateLimit). 60/min rather than translate's 10/min: a feed
-// scroll loads many thumbnails.
-const RATE_LIMIT = 60;
-const RATE_WINDOW_MS = 60_000;
-const rateLimitMap = new Map<string, RateLimitEntry>();
 
 function probeJson(ok: boolean): NextResponse {
     // Always 200. A missing cover must not be a failed resource in the
@@ -49,7 +43,7 @@ function probeJson(ok: boolean): NextResponse {
 export async function GET(request: NextRequest) {
     const probe = request.nextUrl.searchParams.get('probe') === '1';
     const ip = trustedClientIp(request.headers);
-    if (!checkRateLimit(rateLimitMap, ip, RATE_LIMIT, RATE_WINDOW_MS)) {
+    if (!allowImageFetch(ip)) {
         if (probe) return probeJson(false);
         return new NextResponse('Too many requests', {
             status: 429,
@@ -88,6 +82,11 @@ export async function GET(request: NextRequest) {
             'Content-Type': resized.contentType,
             'Content-Length': String(resized.body.length),
             'Cache-Control': 'public, max-age=86400, s-maxage=86400',
+            // Ask Cloudflare to keep the bytes. The default cache skips
+            // extensionless `/api` URLs; `/img/...jpg` is the path that
+            // actually matches that cache. This header covers a proxy hit
+            // that still goes through this route (covers, lightbox).
+            'CDN-Cache-Control': 'public, max-age=86400',
             'X-Content-Type-Options': 'nosniff',
             'Content-Disposition': 'inline',
             // The response is an image, never a document. SVG is already

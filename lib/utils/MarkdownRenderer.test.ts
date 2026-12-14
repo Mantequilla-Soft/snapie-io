@@ -14,14 +14,12 @@ describe('markdownRenderer image srcs', () => {
         const html = markdownRenderer(
             `![peakd](https://files.peakd.com/file/a.jpg)\n\n<img src="https://i.ecency.com/x.jpg">\n\n![](${PAREN_URL})`,
         );
-        expect(html).toContain(`${IMAGE_PROXY_PATH}?url=`);
-        expect(html).toContain(encodeURIComponent('https://files.peakd.com/file/a.jpg'));
-        expect(html).toContain(encodeURIComponent('https://i.ecency.com/x.jpg'));
-        expect(html).toContain(encodeURIComponent(PAREN_URL));
+        expect(html).toContain('/img/960/');
         expect(html).not.toContain('src="https://files.peakd.com');
         expect(html).not.toContain('src="https://i.ecency.com');
+        expect(html).toContain(`https://images.hive.blog/960x0/${PAREN_URL}`);
         expect(html).not.toContain('images.hive.blog/0x0/');
-        expect(html).not.toContain('Screenshot%20(88');
+        expect(html).not.toContain('/_next/image');
     });
 
     it('routes hivemoji images through the proxy', () => {
@@ -233,7 +231,7 @@ describe('markdownRenderer responsive images', () => {
         const html = markdownRenderer('![peakd](https://files.peakd.com/file/a.jpg)', {
             imageDimensions: { 'https://files.peakd.com/file/a.jpg': { width: 1000, height: 500 } },
         });
-        expect(html).toContain(`${IMAGE_PROXY_PATH}?url=`);
+        expect(html).toContain('/img/960/');
         expect(html).toContain('srcset=');
         expect(html).toContain('width="1000"');
         expect(html).toContain('height="500"');
@@ -245,7 +243,7 @@ describe('markdownRenderer responsive images', () => {
 
     it('does not add srcset or sizes when dimensions are unknown (Snaps, replies, previews)', () => {
         const html = markdownRenderer('<img src="https://files.peakd.com/file/shot.png">');
-        expect(html).toContain(`${IMAGE_PROXY_PATH}?url=`);
+        expect(html).toContain('/img/960/');
         expect(html).not.toContain('srcset=');
         expect(html).not.toContain('sizes=');
     });
