@@ -161,6 +161,16 @@ describe('display srcsets reach 1280', () => {
         expect(set.split(', ').map((entry) => entry.split(' ')[1])).toEqual(['320w', '640w', '960w', '1280w']);
     });
 
+    it('keeps the original file\'s query on every Hive candidate', () => {
+        const display = resolveDisplayImageSrc(`${ORIGINAL}?version=2`, 960)?.src ?? '';
+        expect(display).toBe(`https://images.hive.blog/960x0/${ORIGINAL}?version=2`);
+        const entries = (hiveDisplaySrcSet(display, 2400) ?? '').split(', ');
+        expect(entries).toHaveLength(4);
+        for (const entry of entries) expect(entry.split(' ')[0]).toMatch(/\/pic\.jpg\?version=2$/);
+        // Query-less files are unchanged.
+        expect(hiveDisplaySrcSet(WRAPPED, 2400)).not.toContain('?');
+    });
+
     it('includes the entry that equals the real width, and nothing wider', () => {
         expect((hiveDisplaySrcSet(WRAPPED, 1280) ?? '')).toContain('1280w');
         expect((hiveDisplaySrcSet(WRAPPED, 1000) ?? '')).not.toContain('1280w');

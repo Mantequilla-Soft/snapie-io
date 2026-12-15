@@ -90,6 +90,15 @@ function decodeBasicEntities(value: string): string {
 }
 
 /**
+ * `src` was entity-decoded before it was resolved, so encode it again for the
+ * attribute. Without this, a file named `a&copy;.jpg` (written `a&amp;copy;.jpg`
+ * in the HTML) would reach the browser as `a&copy;.jpg` and load `a©.jpg`.
+ */
+function escapeAttribute(value: string): string {
+    return value.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
+/**
  * Point remote `<img src>` values at the display URL: Hive CDN for files
  * already on images.hive.blog, otherwise `/img/{width}/…`. Same-origin paths
  * and URLs the feed helper refuses are left alone. GIFs stay on the proxy.
@@ -104,7 +113,7 @@ export function rewriteHtmlImageSrcs(html: string, width = POST_DISPLAY_WIDTH): 
             if (/hivemoji\.hivelytics\.io/i.test(src)) {
                 const proxied = resolveFeedImageSrc(src);
                 if (!proxied || proxied.src === src) return match;
-                return `${prefix}${quote}${proxied.src}${quote}`;
+                return `${prefix}${quote}${escapeAttribute(proxied.src)}${quote}`;
             }
             const resolved = resolveDisplayImageSrc(src, width);
             if (!resolved || resolved.src === src || resolved.src === rawSrc) return match;
@@ -112,7 +121,7 @@ export function rewriteHtmlImageSrcs(html: string, width = POST_DISPLAY_WIDTH): 
                 || resolved.src.startsWith('/img/')
                 || resolved.src.startsWith('https://images.hive.blog/');
             if (!display) return match;
-            return `${prefix}${quote}${resolved.src}${quote}`;
+            return `${prefix}${quote}${escapeAttribute(resolved.src)}${quote}`;
         },
     );
 }

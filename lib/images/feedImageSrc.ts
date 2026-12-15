@@ -281,7 +281,9 @@ export function hiveDisplaySrcSet(src: string, intrinsicWidth: number): string |
     if (url.hostname.toLowerCase() !== HIVE_IMAGE_HOST) return null;
     if (/^\/(?:u|p)\//i.test(url.pathname) || /\.gif$/i.test(url.pathname)) return null;
     const wrapped = url.pathname.match(/^\/\d+x\d+\/(https:\/\/images\.hive\.blog\/.*)$/);
-    const file = wrapped ? wrapped[1] : (/^\/\d+x\d+\//.test(url.pathname) ? null : url.href);
+    // `pathname` has no query. Put the wrapped file's query back, so the
+    // candidates name the same file as the display `src` (`?version=2`).
+    const file = wrapped ? `${wrapped[1]}${url.search}` : (/^\/\d+x\d+\//.test(url.pathname) ? null : url.href);
     if (!file) return null;
     const widths = DISPLAY_IMAGE_WIDTHS.filter((candidate) => candidate <= intrinsicWidth);
     if (widths.length === 0) return null;
