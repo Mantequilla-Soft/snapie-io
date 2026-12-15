@@ -6,7 +6,7 @@ import {
 } from '@chakra-ui/react';
 import {
   FiUser, FiCreditCard, FiBell, FiRadio, FiMessageSquare, FiMessageCircle,
-  FiLogIn, FiUserPlus, FiLogOut, FiInfo, FiCompass, FiHeart, FiSettings, FiAward, FiZap, FiPackage,
+  FiLogIn, FiUserPlus, FiLogOut, FiInfo, FiCompass, FiHeart, FiSettings, FiShield, FiAward, FiZap, FiPackage,
 } from 'react-icons/fi';
 import FeedbackModal from '@/components/feedback/FeedbackModal';
 import NextLink from 'next/link';
@@ -128,6 +128,7 @@ export default function MeSheet({ isOpen, onClose, onToggleChat, chatUnreadCount
             />
             <SheetLink href="/support" icon={FiHeart} label="Support Snapie" onClose={onClose} />
             <SheetLink href="https://about.snapie.io" icon={FiInfo} label="About Snapie" external onClose={onClose} />
+            <SheetLink href="/privacy" icon={FiShield} label="Privacy" onClose={onClose} />
           </VStack>
 
           <Divider borderColor="rgba(28, 161, 241, 0.08)" />

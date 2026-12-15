@@ -484,6 +484,24 @@ export default function Sidebar({ isChatOpen = false, setIsChatOpen, chatUnreadC
                         </Box>
                     </Tooltip>
 
+                    <Tooltip label="Privacy" placement="right" hasArrow isDisabled={!isCompactMode}>
+                        <Box w="full">
+                            <Button
+                                as={NextLink}
+                                href="/privacy"
+                                variant="ghost"
+                                w="full"
+                                justifyContent={iconJustify}
+                                leftIcon={<Icon as={FiShield} boxSize={4} />}
+                                px={3}
+                                borderRadius="10px"
+                                _hover={{ bg: 'rgba(28, 161, 241, 0.14)', color: 'accent' }}
+                            >
+                                <Text display={textDisplay}>Privacy</Text>
+                            </Button>
+                        </Box>
+                    </Tooltip>
+
                     {/* Bottom user slot — pinned to bottom of sidebar */}
                     <Box w="full" mt="auto" pt={3}>
                         <Box w="full" h="1px" bg="rgba(28, 161, 241, 0.08)" mb={3} />
