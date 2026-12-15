@@ -3,7 +3,7 @@
  * (`imageDimensions.ts`) from client components — it pulls in sharp and the
  * proxy's Node SSRF stack.
  */
-import { IMAGE_PROXY_PATH, originalUrlFromDisplaySrc } from '@/lib/images/feedImageSrc';
+import { IMAGE_PROXY_PATH, originalUrlFromDisplaySrc, unwrapHiveDisplayUrl } from '@/lib/images/feedImageSrc';
 
 export type ImageSize = { width: number; height: number };
 export type ImageSizeMap = Record<string, ImageSize>;
@@ -45,6 +45,8 @@ function decodeHtml(value: string): string {
 
 /**
  * Upstream image URLs from proxied post-body `<img>` tags, excluding hivemoji.
+ * A Hive photo is keyed by the original file, not the `960x0` wrapper the
+ * rewrite puts in the HTML. Measuring the wrapper would report at most 960px.
  */
 export function extractOriginalImageUrls(html: string): string[] {
   const urls: string[] = [];
@@ -54,9 +56,10 @@ export function extractOriginalImageUrls(html: string): string[] {
     const src = attr(tag, 'src');
     if (!src) continue;
     const decoded = decodeHtml(src);
-    const original = originalUrlFromProxySrc(decoded)
+    const found = originalUrlFromProxySrc(decoded)
       ?? originalUrlFromDisplaySrc(decoded)
       ?? (decoded.startsWith('https://images.hive.blog/') ? decoded : null);
+    const original = found ? (unwrapHiveDisplayUrl(found) ?? found) : null;
     if (!original || seen.has(original)) continue;
     seen.add(original);
     urls.push(original);

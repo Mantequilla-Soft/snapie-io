@@ -19,6 +19,7 @@ import {
   hiveDisplaySrcSet,
   IMAGE_PROXY_PATH,
   originalUrlFromDisplaySrc,
+  unwrapHiveDisplayUrl,
 } from '@/lib/images/feedImageSrc';
 import {
   originalUrlFromProxySrc,
@@ -92,6 +93,9 @@ function srcsetFor(src: string, intrinsicWidth: number): string | null {
 function lookupSize(src: string, original: string | null, sizes?: ImageSizeMap | null): ImageSize | undefined {
   if (!sizes) return undefined;
   if (original && sizes[original]) return sizes[original];
+  // A Hive photo is measured at the original file, not the 960px wrapper in the HTML.
+  const hiveOriginal = unwrapHiveDisplayUrl(src);
+  if (hiveOriginal && sizes[hiveOriginal]) return sizes[hiveOriginal];
   if (sizes[src]) return sizes[src];
   return undefined;
 }

@@ -18,6 +18,7 @@ import {
   resolveImageDimensions,
 } from './imageDimensions';
 import { IMAGE_PROXY_PATH } from './feedImageSrc';
+import markdownRenderer from '@/lib/utils/MarkdownRenderer';
 
 async function png(width: number, height: number): Promise<Buffer> {
   return sharp({ create: { width, height, channels: 3, background: '#00a8ff' } }).png().toBuffer();
@@ -53,7 +54,42 @@ describe('resolveImageDimensions', () => {
   });
 });
 
+describe('post page pipeline with a Hive photo', () => {
+  it('render, measure the original, render again: a 2400px photo gets 1280 and 960 entries', async () => {
+    const original = 'https://images.hive.blog/DQmPhoto/wide.png';
+    const body = `![wide](${original})`;
+    const first = markdownRenderer(body);
+    expect(first).toContain(`https://images.hive.blog/960x0/${original}`);
+
+    vi.mocked(fetchProxiedImage).mockResolvedValue({ body: await png(2400, 1200), contentType: 'image/png' });
+    const dims = await prefetchPostImageDimensions(first);
+    expect(dims).toEqual({ [original]: { width: 2400, height: 1200 } });
+
+    const second = markdownRenderer(body, { imageDimensions: dims });
+    expect(second).toContain('width="2400"');
+    expect(second).toContain(`https://images.hive.blog/1280x0/${original} 1280w`);
+    expect(second).toContain(`https://images.hive.blog/960x0/${original} 960w`);
+    expect(second).toContain('aspect-ratio:2400/1200');
+  });
+});
+
 describe('extractOriginalImageUrls and prefetch', () => {
+  it('keys a Hive photo by its original file and measures that, not the 960px wrapper', async () => {
+    const original = 'https://images.hive.blog/DQmPhoto/big.jpg';
+    const html = `<img src="https://images.hive.blog/960x0/${original}">`;
+    expect(extractOriginalImageUrls(html)).toEqual([original]);
+    // The same photo bare and wrapped is one entry.
+    expect(extractOriginalImageUrls(`${html}<img src="${original}">`)).toEqual([original]);
+
+    vi.mocked(fetchProxiedImage).mockResolvedValue({ body: await png(2400, 1200), contentType: 'image/png' });
+    await expect(prefetchPostImageDimensions(html)).resolves.toEqual({
+      [original]: { width: 2400, height: 1200 },
+    });
+    expect(fetchProxiedImage).toHaveBeenCalledTimes(1);
+    expect(fetchProxiedImage).toHaveBeenCalledWith(original);
+  });
+
+
   it('skips hivemoji and fills a map for content images', async () => {
     const original = 'https://files.peakd.com/file/a.jpg';
     const src = `${IMAGE_PROXY_PATH}?url=${encodeURIComponent(original)}`;

@@ -5,6 +5,38 @@ import { applyPostImageLayout, POST_IMAGE_SIZES, proxySrcWithWidth } from './pos
 const ORIGINAL = 'https://files.peakd.com/file/a.jpg';
 const SRC = `${IMAGE_PROXY_PATH}?url=${encodeURIComponent(ORIGINAL)}`;
 
+describe('applyPostImageLayout, Hive photos', () => {
+  const HIVE_ORIGINAL = 'https://images.hive.blog/DQmPhoto/big.jpg';
+  const HIVE_SRC = `https://images.hive.blog/960x0/${HIVE_ORIGINAL}`;
+
+  it('uses the real width of the original, so a retina screen gets a 1280 entry', () => {
+    const html = applyPostImageLayout(`<img src="${HIVE_SRC}">`, {
+      [HIVE_ORIGINAL]: { width: 2400, height: 1200 },
+    });
+    expect(html).toContain('width="2400"');
+    expect(html).toContain('height="1200"');
+    expect(html).toContain(`https://images.hive.blog/1280x0/${HIVE_ORIGINAL} 1280w`);
+    expect(html).toContain(`https://images.hive.blog/640x0/${HIVE_ORIGINAL} 640w`);
+    expect(html).toContain(`sizes="${POST_IMAGE_SIZES}"`);
+    // The src stays the 960px file; the srcset is what steps up.
+    expect(html).toContain(`src="${HIVE_SRC}"`);
+  });
+
+  it('a photo narrower than 1280 gets no 1280 entry', () => {
+    const html = applyPostImageLayout(`<img src="${HIVE_SRC}">`, {
+      [HIVE_ORIGINAL]: { width: 1000, height: 500 },
+    });
+    expect(html).toContain('width="1000"');
+    expect(html).toContain('960w');
+    expect(html).not.toContain('1280w');
+  });
+
+  it('still reads a size keyed by the wrapped URL', () => {
+    const html = applyPostImageLayout(`<img src="${HIVE_SRC}">`, { [HIVE_SRC]: { width: 700, height: 350 } });
+    expect(html).toContain('width="700"');
+  });
+});
+
 describe('applyPostImageLayout', () => {
   it('leaves an image with unknown dimensions untouched (no srcset, no shrink)', () => {
     const tag = `<p><img alt="cat" src="${SRC}"></p>`;

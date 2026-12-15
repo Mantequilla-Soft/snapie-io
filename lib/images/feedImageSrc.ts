@@ -255,7 +255,22 @@ export function resolveDisplayImageSrc(rawUrl: string, width = FEED_DISPLAY_WIDT
     return { src: cachedDisplayImagePath(original, width), unoptimized: true };
 }
 
-/** Srcset entries for a Hive display URL, narrower than the intrinsic width. */
+const HIVE_WRAPPED_ORIGINAL = /^https:\/\/images\.hive\.blog\/\d+x\d+\/(https:\/\/images\.hive\.blog\/.+)$/i;
+
+/**
+ * The original `https://images.hive.blog/...` file inside a `{w}x{h}/`
+ * resizer wrapper, or null when `src` is not such a wrapper. Post HTML points
+ * Hive photos at the 960px wrapper, but the real size of the photo is the
+ * size of the file inside it.
+ */
+export function unwrapHiveDisplayUrl(src: string): string | null {
+    const match = HIVE_WRAPPED_ORIGINAL.exec(src.trim());
+    if (!match) return null;
+    if (/^https:\/\/images\.hive\.blog\/(?:u|p)\//i.test(match[1]) || /\.gif(?:$|\?)/i.test(match[1])) return null;
+    return match[1];
+}
+
+/** Srcset entries for a Hive display URL, up to the intrinsic width. */
 export function hiveDisplaySrcSet(src: string, intrinsicWidth: number): string | null {
     let url: URL;
     try {
@@ -268,16 +283,16 @@ export function hiveDisplaySrcSet(src: string, intrinsicWidth: number): string |
     const wrapped = url.pathname.match(/^\/\d+x\d+\/(https:\/\/images\.hive\.blog\/.*)$/);
     const file = wrapped ? wrapped[1] : (/^\/\d+x\d+\//.test(url.pathname) ? null : url.href);
     if (!file) return null;
-    const widths = DISPLAY_IMAGE_WIDTHS.filter((candidate) => candidate < intrinsicWidth);
+    const widths = DISPLAY_IMAGE_WIDTHS.filter((candidate) => candidate <= intrinsicWidth);
     if (widths.length === 0) return null;
     return widths.map((candidate) => `https://${HIVE_IMAGE_HOST}/${candidate}x0/${file} ${candidate}w`).join(', ');
 }
 
-/** Srcset entries for an `/img` URL, narrower than the intrinsic width. */
+/** Srcset entries for an `/img` URL, up to the intrinsic width. */
 export function cachedDisplaySrcSet(src: string, intrinsicWidth: number): string | null {
     const original = originalUrlFromDisplaySrc(src);
     if (!original) return null;
-    const widths = DISPLAY_IMAGE_WIDTHS.filter((candidate) => candidate < intrinsicWidth);
+    const widths = DISPLAY_IMAGE_WIDTHS.filter((candidate) => candidate <= intrinsicWidth);
     if (widths.length === 0) return null;
     return widths.map((candidate) => `${cachedDisplayImagePath(original, candidate)} ${candidate}w`).join(', ');
 }

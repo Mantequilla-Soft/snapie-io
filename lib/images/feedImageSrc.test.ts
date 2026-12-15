@@ -3,9 +3,12 @@ import {
     cachedDisplayImagePath,
     FEED_DISPLAY_WIDTH,
     IMAGE_PROXY_PATH,
+    cachedDisplaySrcSet,
+    hiveDisplaySrcSet,
     parseCachedDisplayImagePath,
     resolveDisplayImageSrc,
     resolveFeedImageSrc,
+    unwrapHiveDisplayUrl,
 } from './feedImageSrc';
 
 describe('resolveFeedImageSrc', () => {
@@ -122,5 +125,51 @@ describe('resolveDisplayImageSrc', () => {
     it('still refuses a private host', () => {
         expect(resolveDisplayImageSrc('http://127.0.0.1/secret.jpg')).toBeNull();
         expect(resolveDisplayImageSrc('http://169.254.169.254/latest/meta-data')).toBeNull();
+    });
+});
+
+describe('unwrapHiveDisplayUrl', () => {
+    const ORIGINAL = 'https://images.hive.blog/DQmPhoto/pic.jpg';
+
+    it('returns the original file inside a resizer wrapper', () => {
+        expect(unwrapHiveDisplayUrl(`https://images.hive.blog/960x0/${ORIGINAL}`)).toBe(ORIGINAL);
+        expect(unwrapHiveDisplayUrl(`https://images.hive.blog/0x0/${ORIGINAL}`)).toBe(ORIGINAL);
+    });
+
+    it('is null for anything that is not a wrapped Hive photo', () => {
+        expect(unwrapHiveDisplayUrl(ORIGINAL)).toBeNull();
+        expect(unwrapHiveDisplayUrl('https://images.hive.blog/960x0/https://example.com/a.jpg')).toBeNull();
+        expect(unwrapHiveDisplayUrl('https://example.com/960x0/https://images.hive.blog/a.jpg')).toBeNull();
+        expect(unwrapHiveDisplayUrl('https://images.hive.blog/u/someone/avatar')).toBeNull();
+        expect(unwrapHiveDisplayUrl('https://images.hive.blog/64x64/https://images.hive.blog/u/someone/avatar')).toBeNull();
+        expect(unwrapHiveDisplayUrl('https://images.hive.blog/960x0/https://images.hive.blog/DQm/anim.gif')).toBeNull();
+    });
+
+    it('is what resolveDisplayImageSrc wraps', () => {
+        const resolved = resolveDisplayImageSrc(ORIGINAL, 960);
+        expect(resolved && unwrapHiveDisplayUrl(resolved.src)).toBe(ORIGINAL);
+    });
+});
+
+describe('display srcsets reach 1280', () => {
+    const ORIGINAL = 'https://images.hive.blog/DQmPhoto/pic.jpg';
+    const WRAPPED = `https://images.hive.blog/960x0/${ORIGINAL}`;
+
+    it('offers every width up to the real width of a Hive photo', () => {
+        const set = hiveDisplaySrcSet(WRAPPED, 2400) ?? '';
+        expect(set).toContain(`https://images.hive.blog/1280x0/${ORIGINAL} 1280w`);
+        expect(set.split(', ').map((entry) => entry.split(' ')[1])).toEqual(['320w', '640w', '960w', '1280w']);
+    });
+
+    it('includes the entry that equals the real width, and nothing wider', () => {
+        expect((hiveDisplaySrcSet(WRAPPED, 1280) ?? '')).toContain('1280w');
+        expect((hiveDisplaySrcSet(WRAPPED, 1000) ?? '')).not.toContain('1280w');
+        expect(hiveDisplaySrcSet(WRAPPED, 300)).toBeNull();
+    });
+
+    it('does the same for /img files', () => {
+        const src = cachedDisplayImagePath('https://example.com/pic.jpg', 640);
+        expect(cachedDisplaySrcSet(src, 2400)).toContain('1280w');
+        expect(cachedDisplaySrcSet(src, 1000)).not.toContain('1280w');
     });
 });
