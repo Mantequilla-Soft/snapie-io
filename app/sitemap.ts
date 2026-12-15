@@ -1,6 +1,7 @@
 import type { MetadataRoute } from 'next'
 import HiveClient from '@/lib/hive/hiveclient'
 import { withTimeout } from '@/lib/utils/withTimeout'
+import { withRememberedPosts, type SitemapPostPath } from '@/lib/seo/sitemapPostCache'
 
 // Refresh hourly. Trending tags and recent posts change often enough that a
 // daily sitemap would lag; a full rebuild on every request is unnecessary.
@@ -16,6 +17,10 @@ const POST_LIMIT = 20
 // prerender past Next's 60s static generation limit. The race does not cancel
 // the request; a timed-out lookup just contributes no entries.
 const LOOKUP_TIMEOUT_MS = 8000
+// Trending posts is a heavy bridge call: api.hive.blog has taken over 4s for
+// it, and dhive may still fail over to a second node. 8s cut that off and
+// left the sitemap with no posts for the full hour it was cached.
+const POST_LOOKUP_TIMEOUT_MS = 15000
 
 const STATIC_PATHS: Array<{
   path: string
@@ -82,7 +87,7 @@ async function trendingTagPaths(): Promise<string[]> {
   }
 }
 
-async function recentPostPaths(): Promise<Array<{ path: string; lastModified?: Date }>> {
+async function fetchRecentPostPaths(): Promise<SitemapPostPath[]> {
   try {
     const posts = (await withTimeout(
       HiveClient.call('bridge', 'get_ranked_posts', {
@@ -92,7 +97,7 @@ async function recentPostPaths(): Promise<Array<{ path: string; lastModified?: D
         start_author: '',
         start_permlink: '',
       }),
-      LOOKUP_TIMEOUT_MS,
+      POST_LOOKUP_TIMEOUT_MS,
     )) as RankedPost[]
     if (!Array.isArray(posts)) return []
     return posts
@@ -106,9 +111,22 @@ async function recentPostPaths(): Promise<Array<{ path: string; lastModified?: D
   }
 }
 
+async function recentPostPaths(): Promise<SitemapPostPath[]> {
+  return withRememberedPosts(await fetchRecentPostPaths())
+}
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const now = new Date()
   const [tagPaths, postPaths] = await Promise.all([trendingTagPaths(), recentPostPaths()])
+
+  // No posts from Hive and none remembered (say, right after a restart). On an
+  // hourly rebuild, throwing makes Next keep serving the copy it already
+  // cached instead of replacing it with a post-less one for the next hour.
+  // `next build` has no cached copy to fall back on, so a build with Hive
+  // down still ships the static entries rather than failing.
+  if (postPaths.length === 0 && process.env.NEXT_PHASE !== 'phase-production-build') {
+    throw new Error('sitemap: no post URLs from Hive; keeping the cached sitemap')
+  }
 
   const staticEntries = STATIC_PATHS.map(({ path, changeFrequency, priority }) =>
     entry(path, { lastModified: now, changeFrequency, priority }),
