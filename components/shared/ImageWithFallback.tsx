@@ -91,9 +91,9 @@ const ImageWithFallback = memo(function ImageWithFallback({
   painted = false,
 }: ImageWithFallbackProps) {
   // One retry before the tile: a 429 or a dropped request is usually gone a moment later.
-  const retry = useImageRetryOnce();
   const [isLoaded, setIsLoaded] = useState(false);
   const resolved = resolveDisplayImageSrc(url, FEED_DISPLAY_WIDTH);
+  const retry = useImageRetryOnce(resolved?.src);
 
   if (retry.failed || !resolved) {
     return <ImageFallback />;

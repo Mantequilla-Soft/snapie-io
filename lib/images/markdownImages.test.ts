@@ -1,3 +1,4 @@
+// @vitest-environment jsdom
 import { describe, expect, it } from 'vitest';
 import { IMAGE_PROXY_PATH } from './feedImageSrc';
 import {
@@ -60,6 +61,22 @@ describe('rewriteHtmlImageSrcs', () => {
         expect(html).toContain('src="/badges/excited.png"');
         expect(html).toContain('src="http://127.0.0.1/a.jpg"');
         expect(html).not.toContain(IMAGE_PROXY_PATH);
+    });
+
+    it('escapes the rewritten src so an entity-like filename survives', () => {
+        const html = rewriteHtmlImageSrcs('<img src="https://images.hive.blog/DQmPhoto/a&amp;copy;.jpg">');
+        expect(html).toContain('src="https://images.hive.blog/960x0/https://images.hive.blog/DQmPhoto/a&amp;copy;.jpg"');
+        // What the browser actually requests after decoding the attribute.
+        const doc = new DOMParser().parseFromString(html, 'text/html');
+        expect(doc.querySelector('img')?.getAttribute('src')).toBe(
+            'https://images.hive.blog/960x0/https://images.hive.blog/DQmPhoto/a&copy;.jpg',
+        );
+    });
+
+    it('escapes ampersands in a proxied GIF src and leaves it alone on a second pass', () => {
+        const once = rewriteHtmlImageSrcs('<img src="https://media0.giphy.com/media/abc/giphy.gif?cid=1&amp;rid=2">');
+        expect(once).not.toMatch(/src="[^"]*&(?!amp;)/);
+        expect(rewriteHtmlImageSrcs(once)).toBe(once);
     });
 
     it('does not wrap an already-proxied src a second time', () => {

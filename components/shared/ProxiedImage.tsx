@@ -34,7 +34,7 @@ export default function ProxiedImage({
 }: ProxiedImageProps) {
   const resolved = resolveDisplayImageSrc(url, displayWidth);
   // One retry before the empty tile: a 429 or a dropped request is usually gone a moment later.
-  const retry = useImageRetryOnce();
+  const retry = useImageRetryOnce(resolved?.src);
 
   if (!resolved || retry.failed) {
     return <Box position="absolute" inset={0} bg="whiteAlpha.200" data-image-fallback="" />;
