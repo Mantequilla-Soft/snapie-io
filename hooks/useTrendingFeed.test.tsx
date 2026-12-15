@@ -3,6 +3,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { renderHook, act, waitFor } from '@testing-library/react';
 import { useTrendingFeed } from './useTrendingFeed';
 import { compileFilter, type ContentFilter } from '@snapie/content-filter';
+import { getFeedCache, resetFeedCacheForTests, FEED_FRESH_MS } from '@/lib/feed/feedCache';
+import { prefetchDiscoveryFeed } from '@/lib/feed/discoveryFeedClient';
 
 const NONE: ContentFilter = () => false;
 const MUTE_SCROBBLE = compileFilter([{ kind: 'tag', tag: 'scrobblelife' }]);
@@ -38,6 +40,7 @@ vi.mock('@/lib/hive/client-functions', () => ({
 }));
 
 beforeEach(() => {
+  resetFeedCacheForTests();
   getPostMock.mockReset();
   getMutedListMock.mockClear();
   personalMuteListeners.clear();
@@ -201,5 +204,155 @@ describe('useTrendingFeed.refreshComment', () => {
     });
 
     expect((result.current.comments[0] as any).pending_payout_value).toBe('0.000 HBD');
+  });
+});
+
+// A tab that is switched away from keeps its posts. Coming back shows them
+// at once (no spinner) and refreshes the top of the list in the background.
+describe('useTrendingFeed keeps its data', () => {
+  function pageResponse(permlinks: string[], hasMore = false) {
+    return {
+      ok: true,
+      json: async () => ({ items: permlinks.map(p => item(p, ['hive'])), hasMore }),
+    } as Response;
+  }
+
+  it('does not clear the list when the tab becomes inactive', async () => {
+    const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+    await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+    expect(result.current.comments).toHaveLength(2);
+
+    rerender({ enabled: false });
+
+    expect(result.current.comments).toHaveLength(2);
+    expect(result.current.hasFetchedOnce).toBe(true);
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('shows kept posts on return with no loading state, and merges the refresh on top', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      expect((global.fetch as any).mock.calls).toHaveLength(1);
+
+      rerender({ enabled: false });
+      // Old enough that the tab refreshes when it comes back.
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      let release: (res: Response) => void = () => undefined;
+      global.fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+
+      rerender({ enabled: true });
+
+      // Instantly: the old posts, and nothing that would render a spinner.
+      expect(result.current.comments.map(c => c.permlink)).toEqual(['good', 'spammy']);
+      expect(result.current.hasFetchedOnce).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      expect((global.fetch as any).mock.calls).toHaveLength(1);
+
+      await act(async () => { release(pageResponse(['brand-new', 'good'])); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['brand-new', 'good', 'spammy']));
+      expect(result.current.isLoading).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps the posts when the background refresh fails', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      rerender({ enabled: false });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      global.fetch = vi.fn(async () => { throw new Error('offline'); });
+
+      rerender({ enabled: true });
+      await waitFor(() => expect((global.fetch as any).mock.calls).toHaveLength(1));
+      await act(async () => { await Promise.resolve(); });
+
+      expect(result.current.comments.map(c => c.permlink)).toEqual(['good', 'spammy']);
+      expect(result.current.hasMore).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not refetch a page that is still fresh', async () => {
+    const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+    await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect(result.current.comments).toHaveLength(2);
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+  });
+
+  it('remembers each tag set on its own', async () => {
+    global.fetch = vi.fn(async (url: any) => (
+      String(url).includes('tags=a') ? pageResponse(['from-a']) : pageResponse(['from-b'])
+    ));
+    const { result, rerender } = renderHook(
+      ({ extraQuery }) => useTrendingFeed({ enabled: true, endpoint: '/api/discovery/foryou-warm', extraQuery }),
+      { initialProps: { extraQuery: 'tags=a' } },
+    );
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['from-a']));
+
+    rerender({ extraQuery: 'tags=b' });
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['from-b']));
+
+    rerender({ extraQuery: 'tags=a' });
+    expect(result.current.comments.map(c => c.permlink)).toEqual(['from-a']);
+    expect((global.fetch as any).mock.calls).toHaveLength(2);
+  });
+});
+
+describe('prefetched For You pool', () => {
+  it('is on screen the moment the tab opens, with no request of its own', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ items: [item('p1', ['hive']), item('p2', ['hive'])], hasMore: true }),
+    }) as Response);
+    await prefetchDiscoveryFeed('/api/discovery/foryou-warm', 'tags=a&username=viewer');
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+    expect((global.fetch as any).mock.calls[0][0]).toBe('/api/discovery/foryou-warm?limit=10&offset=0&tags=a&username=viewer');
+    expect(getFeedCache('/api/discovery/foryou-warm?tags=a&username=viewer')?.items).toHaveLength(2);
+
+    const { result } = renderHook(() => useTrendingFeed({
+      enabled: true,
+      endpoint: '/api/discovery/foryou-warm',
+      extraQuery: 'tags=a&username=viewer',
+    }));
+
+    expect(result.current.comments.map(c => c.permlink)).toEqual(['p1', 'p2']);
+    expect(result.current.hasFetchedOnce).toBe(true);
+    expect(result.current.hasMore).toBe(true);
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+  });
+
+  it('is shared with a click that lands while the prefetch is still running', async () => {
+    let release: (res: Response) => void = () => undefined;
+    global.fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+    const pending = prefetchDiscoveryFeed('/api/discovery/foryou-candidates', '');
+
+    const { result } = renderHook(() => useTrendingFeed({ enabled: true, endpoint: '/api/discovery/foryou-candidates', extraQuery: '' }));
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+
+    await act(async () => {
+      release({ ok: true, json: async () => ({ items: [item('x', ['hive'])], hasMore: false }) } as Response);
+      await pending;
+    });
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['x']));
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+  });
+
+  it('does not prefetch twice, and swallows a failure', async () => {
+    global.fetch = vi.fn(async () => { throw new Error('offline'); });
+    await expect(prefetchDiscoveryFeed('/api/discovery/snap-candidates', '')).resolves.toBeUndefined();
+    expect(getFeedCache('/api/discovery/snap-candidates?')).toBeUndefined();
+
+    global.fetch = vi.fn(async () => ({ ok: true, json: async () => ({ items: [item('y', ['hive'])], hasMore: false }) }) as Response);
+    await prefetchDiscoveryFeed('/api/discovery/snap-candidates', '');
+    await prefetchDiscoveryFeed('/api/discovery/snap-candidates', '');
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
   });
 });

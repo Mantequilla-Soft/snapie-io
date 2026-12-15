@@ -22,6 +22,7 @@ import { getCommunityInfo } from '@/lib/hive/client-functions';
 import { useSearchParams, useRouter } from 'next/navigation';
 import { useDiscoveryCandidates } from '@/hooks/useDiscoveryCandidates';
 import { useTrendingFeed } from '@/hooks/useTrendingFeed';
+import { useForYouPrefetch, type ForYouPrefetchTarget } from '@/hooks/useForYouPrefetch';
 import { useUserSettings } from '@/hooks/useUserSettings';
 import { useContentFilter } from '@/hooks/useContentFilter';
 import { isDiscoveryEnabledFor, DISCOVERY_INTERLEAVE_EVERY_N } from '@/lib/discovery/config';
@@ -255,6 +256,20 @@ export default function Home({
   const forYouWarmFeed = useTrendingFeed({ enabled: isForYouWarm, endpoint: '/api/discovery/foryou-warm', extraQuery: warmExtraQuery, filter: contentFilter, username: user || undefined });
   const activeFeedData = showBlendedForAll ? blendedFeed : isTrendingTab ? trendingFeed : isForYouWarm ? forYouWarmFeed : isForYouCold ? forYouColdFeed : snaps;
 
+  // Warm For You while Latest (or any other tab) is on screen, so the click
+  // finds posts already in the client cache. Allowlisted accounts load a
+  // discovery pool; everyone else loads the public community page.
+  const forYouTarget = useMemo<ForYouPrefetchTarget>(() => {
+    if (!showTrendingTab) return { kind: 'community' };
+    return isColdStart
+      ? { kind: 'discovery', endpoint: '/api/discovery/foryou-candidates', extraQuery: personalMuteQuery }
+      : { kind: 'discovery', endpoint: '/api/discovery/foryou-warm', extraQuery: warmExtraQuery };
+  }, [showTrendingTab, isColdStart, personalMuteQuery, warmExtraQuery]);
+  const prefetchForYouNow = useForYouPrefetch(
+    forYouTarget,
+    activeFilter !== 'community' && activeFeedData.hasFetchedOnce,
+  );
+
   // Applies the optimistic reply-count bumps from handleReply on top of
   // whichever feed source is active, without any of the 5 feed-fetching
   // hooks needing their own patch/setter — just an overlay at render time.
@@ -430,6 +445,7 @@ export default function Home({
             communityName={communityName}
             isLoggedIn={isLoggedIn}
             showTrending={showTrendingTab}
+            onTabIntent={(filter) => { if (filter === 'community') prefetchForYouNow(); }}
           />
         </Box>
         {!conversation ? (

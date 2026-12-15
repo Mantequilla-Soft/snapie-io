@@ -1,0 +1,68 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import {
+  FEED_FRESH_MS,
+  getFeedCache,
+  isFeedCacheFresh,
+  isFeedLoading,
+  loadOnce,
+  mergeFreshFirstPage,
+  resetFeedCacheForTests,
+  setFeedCache,
+} from './feedCache';
+
+const entry = (n: number, at = Date.now()) => ({ items: [{ permlink: `p${n}` }], hasMore: true, offset: n, cursor: null, fetchedAt: at });
+
+beforeEach(() => resetFeedCacheForTests());
+
+describe('feedCache', () => {
+  it('stores by key and drops the oldest past 16 entries', () => {
+    for (let i = 0; i < 17; i += 1) setFeedCache(`k${i}`, entry(i));
+    expect(getFeedCache('k0')).toBeUndefined();
+    expect(getFeedCache('k1')).toBeDefined();
+    expect(getFeedCache('k16')?.offset).toBe(16);
+  });
+
+  it('writing a key again makes it the newest', () => {
+    for (let i = 0; i < 16; i += 1) setFeedCache(`k${i}`, entry(i));
+    setFeedCache('k0', entry(0));
+    setFeedCache('k16', entry(16));
+    expect(getFeedCache('k0')).toBeDefined();
+    expect(getFeedCache('k1')).toBeUndefined();
+  });
+
+  it('calls an entry fresh only inside FEED_FRESH_MS', () => {
+    const now = 1_000_000;
+    expect(isFeedCacheFresh(undefined, now)).toBe(false);
+    expect(isFeedCacheFresh(entry(1, now - FEED_FRESH_MS + 1), now)).toBe(true);
+    expect(isFeedCacheFresh(entry(1, now - FEED_FRESH_MS), now)).toBe(false);
+  });
+
+  it('runs one request per key at a time and frees the key when it ends', async () => {
+    let calls = 0;
+    let finish: (value: string) => void = () => undefined;
+    const load = () => { calls += 1; return new Promise<string>((resolve) => { finish = resolve; }); };
+    const a = loadOnce('k', load);
+    const b = loadOnce('k', load);
+    expect(isFeedLoading('k')).toBe(true);
+    finish('done');
+    await expect(Promise.all([a, b])).resolves.toEqual(['done', 'done']);
+    expect(calls).toBe(1);
+    expect(isFeedLoading('k')).toBe(false);
+    await loadOnce('k', async () => 'again');
+    expect(isFeedLoading('k')).toBe(false);
+  });
+
+  it('frees the key when the request fails', async () => {
+    await expect(loadOnce('k', async () => { throw new Error('x'); })).rejects.toThrow('x');
+    expect(isFeedLoading('k')).toBe(false);
+  });
+
+  it('puts a fresh first page on top and keeps the posts already scrolled to', () => {
+    const merged = mergeFreshFirstPage(
+      [{ permlink: 'a' }, { permlink: 'b' }, { permlink: 'c' }],
+      [{ permlink: 'n' }, { permlink: 'b' }],
+    );
+    expect(merged.map(i => i.permlink)).toEqual(['n', 'b', 'a', 'c']);
+    expect(mergeFreshFirstPage([], [{ permlink: 'x' }]).map(i => i.permlink)).toEqual(['x']);
+  });
+});

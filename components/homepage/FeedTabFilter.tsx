@@ -13,6 +13,9 @@ interface FeedTabFilterProps {
    *  gate as the interleaved trending badges (see lib/discovery/config.ts).
    *  Invisible to everyone else, same as the rest of this feature. */
   showTrending?: boolean;
+  /** Pointer over, keyboard focus or touch on a tab, before the click. The
+   *  page uses it to warm that tab's posts. */
+  onTabIntent?: (filter: SnapFilterType) => void;
 }
 
 export default function FeedTabFilter({
@@ -21,6 +24,7 @@ export default function FeedTabFilter({
   communityName = 'HiveBR',
   isLoggedIn = false,
   showTrending = false,
+  onTabIntent,
 }: FeedTabFilterProps) {
 
   const tabs: { label: string; value: SnapFilterType; requiresAuth?: boolean }[] = [
@@ -72,6 +76,9 @@ export default function FeedTabFilter({
               <Button
                 key={tab.value}
                 onClick={() => !isDisabled && onFilterChange(tab.value)}
+                onMouseEnter={() => !isDisabled && onTabIntent?.(tab.value)}
+                onFocus={() => !isDisabled && onTabIntent?.(tab.value)}
+                onTouchStart={() => !isDisabled && onTabIntent?.(tab.value)}
                 size="md"
                 flexShrink={0}
                 bg="transparent"
