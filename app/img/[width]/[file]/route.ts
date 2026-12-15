@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { trustedClientIp } from '@/lib/http/rateLimit';
 import { parseCachedDisplayImagePath } from '@/lib/images/feedImageSrc';
-import { allowImageFetch } from '@/lib/images/imageRequestLimit';
+import { allowDisplayImageFetch } from '@/lib/images/imageRequestLimit';
 import { fetchProxiedImage, ImageProxyError } from '@/lib/images/imageProxy';
 import { resizeImageBuffer } from '@/lib/images/imageResize';
 
@@ -16,6 +16,9 @@ const PRIVATE_CACHE = { 'Cache-Control': 'no-store' };
  * cache stores it. The token is the upstream URL. The same SSRF checks as
  * `/api/image-proxy` run before any bytes are returned. Errors are
  * `no-store` so a miss is not cached for a day.
+ *
+ * Rate limited per visitor in its own bucket (`allowDisplayImageFetch`), so
+ * a feed of photos does not use up the `/api/image-proxy` limit.
  */
 export async function GET(
     request: NextRequest,
@@ -26,7 +29,7 @@ export async function GET(
     if (!parsed) {
         return new NextResponse('Invalid image url', { status: 400, headers: PRIVATE_CACHE });
     }
-    if (!allowImageFetch(trustedClientIp(request.headers))) {
+    if (!allowDisplayImageFetch(trustedClientIp(request.headers))) {
         return new NextResponse('Too many requests', {
             status: 429,
             headers: { ...PRIVATE_CACHE, 'Retry-After': '60' },

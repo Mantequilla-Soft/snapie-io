@@ -1,11 +1,15 @@
 // @vitest-environment jsdom
-import { describe, it, expect, afterEach } from 'vitest';
-import { render, screen, fireEvent, cleanup } from '@testing-library/react';
+import { describe, it, expect, afterEach, vi } from 'vitest';
+import { render, screen, fireEvent, cleanup, act } from '@testing-library/react';
 import { createElement } from 'react';
 import { cachedDisplayImagePath, FEED_DISPLAY_WIDTH } from '@/lib/images/feedImageSrc';
+import { IMAGE_RETRY_DELAY_MS, IMAGE_RETRY_JITTER_MS } from '@/hooks/useImageRetryOnce';
 import ImageWithFallback from './ImageWithFallback';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 // Regression test: a failed image (dead link, expired CDN URL, or a
 // browser/ad-blocker silently refusing the request) used to just vanish —
@@ -126,10 +130,15 @@ describe('ImageWithFallback', () => {
   });
 
   it('keeps a neutral tile with no broken image once the load fails', () => {
+    vi.useFakeTimers();
     const { container } = render(createElement(ImageWithFallback, { url: 'https://example.com/dead.jpg', alt: 'a photo' }));
-    const img = container.querySelector('img')!;
 
-    fireEvent.error(img);
+    fireEvent.error(container.querySelector('img')!);
+    // First failure: wait, then one more try. The tile is not final yet.
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Image unavailable' })).toBeNull();
+    act(() => { vi.advanceTimersByTime(IMAGE_RETRY_DELAY_MS + IMAGE_RETRY_JITTER_MS); });
+    fireEvent.error(container.querySelector('img')!);
 
     expect(container.querySelector('img')).toBeNull();
     const tile = screen.getByRole('img', { name: 'Image unavailable' });
@@ -142,5 +151,44 @@ describe('ImageWithFallback', () => {
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByRole('img', { name: 'Image unavailable' })).toBeTruthy();
     expect(screen.queryByRole('link')).toBeNull();
+  });
+
+  it('retries a failed load once before showing the tile (a 429 clears a moment later)', () => {
+    vi.useFakeTimers();
+    const url = 'https://example.com/busy.jpg';
+    const { container } = render(createElement(ImageWithFallback, { url, alt: 'a photo' }));
+    const first = container.querySelector('img')!;
+    const firstSrc = first.getAttribute('src');
+
+    fireEvent.error(first);
+    // Waiting: no broken image and no final tile, and the card keeps its box.
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.queryByRole('img', { name: 'Image unavailable' })).toBeNull();
+    expect(container.querySelector('[class*="chakra-skeleton"]')).not.toBeNull();
+
+    // Not before the delay.
+    act(() => { vi.advanceTimersByTime(IMAGE_RETRY_DELAY_MS - 1); });
+    expect(container.querySelector('img')).toBeNull();
+
+    act(() => { vi.advanceTimersByTime(IMAGE_RETRY_JITTER_MS + 1); });
+    const second = container.querySelector('img');
+    expect(second).not.toBeNull();
+    expect(second).not.toBe(first);
+    expect(second?.getAttribute('src')).toBe(firstSrc);
+    expect(screen.queryByRole('img', { name: 'Image unavailable' })).toBeNull();
+  });
+
+  it('shows the tile for good when the retry fails too, and does not try a third time', () => {
+    vi.useFakeTimers();
+    const { container } = render(createElement(ImageWithFallback, { url: 'https://example.com/dead.jpg', alt: 'a photo' }));
+    fireEvent.error(container.querySelector('img')!);
+    act(() => { vi.advanceTimersByTime(IMAGE_RETRY_DELAY_MS + IMAGE_RETRY_JITTER_MS); });
+    fireEvent.error(container.querySelector('img')!);
+
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Image unavailable' })).toBeTruthy();
+    act(() => { vi.advanceTimersByTime(60_000); });
+    expect(container.querySelector('img')).toBeNull();
+    expect(screen.getByRole('img', { name: 'Image unavailable' })).toBeTruthy();
   });
 });

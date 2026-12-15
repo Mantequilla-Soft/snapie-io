@@ -2,6 +2,7 @@
 import { Box, Skeleton } from '@chakra-ui/react';
 import NextImage, { type ImageLoader } from 'next/image';
 import { memo, useState } from 'react';
+import { useImageRetryOnce } from '@/hooks/useImageRetryOnce';
 import { FEED_DISPLAY_WIDTH, resolveDisplayImageSrc } from '@/lib/images/feedImageSrc';
 import { feedImageLoad, feedLcpImageUrl } from '@/lib/images/feedLcp';
 
@@ -89,12 +90,21 @@ const ImageWithFallback = memo(function ImageWithFallback({
   defer = false,
   painted = false,
 }: ImageWithFallbackProps) {
-  const [hasError, setHasError] = useState(false);
+  // One retry before the tile: a 429 or a dropped request is usually gone a moment later.
+  const retry = useImageRetryOnce();
   const [isLoaded, setIsLoaded] = useState(false);
   const resolved = resolveDisplayImageSrc(url, FEED_DISPLAY_WIDTH);
 
-  if (hasError || !resolved) {
+  if (retry.failed || !resolved) {
     return <ImageFallback />;
+  }
+  if (retry.waiting) {
+    // Same 4/3 box, so the card height does not move while the retry waits.
+    return (
+      <Box position="relative" aspectRatio={IMAGE_ASPECT_RATIO} width="100%">
+        <Skeleton position="absolute" inset={0} speed={0.9} />
+      </Box>
+    );
   }
 
   const load = feedImageLoad(url, { priority, defer });
@@ -107,6 +117,7 @@ const ImageWithFallback = memo(function ImageWithFallback({
     <Box position="relative" aspectRatio={IMAGE_ASPECT_RATIO} width="100%">
       {hiddenUntilLoad && !isLoaded && <Skeleton position="absolute" inset={0} speed={0.9} />}
       <NextImage
+        key={retry.attempt}
         src={resolved.src}
         alt={alt}
         width={FEED_IMAGE_WIDTH}
@@ -129,7 +140,7 @@ const ImageWithFallback = memo(function ImageWithFallback({
             : null),
         }}
         onLoad={() => setIsLoaded(true)}
-        onError={() => setHasError(true)}
+        onError={retry.onError}
       />
     </Box>
   );

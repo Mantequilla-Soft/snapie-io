@@ -2,7 +2,7 @@
 
 import { Box } from '@chakra-ui/react';
 import NextImage from 'next/image';
-import { useState } from 'react';
+import { useImageRetryOnce } from '@/hooks/useImageRetryOnce';
 import { FEED_DISPLAY_WIDTH, resolveDisplayImageSrc } from '@/lib/images/feedImageSrc';
 
 interface ProxiedImageProps {
@@ -33,14 +33,19 @@ export default function ProxiedImage({
   priority = false,
 }: ProxiedImageProps) {
   const resolved = resolveDisplayImageSrc(url, displayWidth);
-  const [failed, setFailed] = useState(false);
+  // One retry before the empty tile: a 429 or a dropped request is usually gone a moment later.
+  const retry = useImageRetryOnce();
 
-  if (!resolved || failed) {
+  if (!resolved || retry.failed) {
     return <Box position="absolute" inset={0} bg="whiteAlpha.200" data-image-fallback="" />;
+  }
+  if (retry.waiting) {
+    return <Box position="absolute" inset={0} bg="whiteAlpha.200" />;
   }
 
   return (
     <NextImage
+      key={retry.attempt}
       src={resolved.src}
       alt={alt}
       // The parent is the box. These attributes are the image's own size in
@@ -57,8 +62,9 @@ export default function ProxiedImage({
       unoptimized={resolved.unoptimized}
       style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit }}
       onError={() => {
-        setFailed(true);
-        onError?.();
+        // The parent hears about it only once the retry has failed too.
+        retry.onError();
+        if (retry.attempt > 0) onError?.();
       }}
     />
   );
