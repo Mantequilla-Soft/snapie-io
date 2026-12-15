@@ -29,6 +29,7 @@ const STATIC_PATHS: Array<{
   { path: '/changelog', changeFrequency: 'weekly', priority: 0.5 },
   { path: '/join', changeFrequency: 'monthly', priority: 0.6 },
   { path: '/support', changeFrequency: 'monthly', priority: 0.4 },
+  { path: '/privacy', changeFrequency: 'yearly', priority: 0.2 },
   { path: '/leaderboard', changeFrequency: 'daily', priority: 0.5 },
   { path: '/hangouts', changeFrequency: 'daily', priority: 0.5 },
   { path: '/factory', changeFrequency: 'weekly', priority: 0.4 },
