@@ -148,8 +148,10 @@ export default function PrivacyPage() {
               </ListItem>
               <ListItem>
                 <strong>Abuse protection.</strong> To rate-limit some features (feedback,
-                translation, sign-in), we use your IP address and username. These counters are
-                kept in memory and expire on their own, within an hour at most.
+                translation, sign-in), we use your IP address and username. These counters live
+                only in the server&apos;s memory, never in a database or log. A counter can stay
+                there after its limit resets, until a later request clears it or the server
+                restarts.
               </ListItem>
             </Bullets>
           </Section>
@@ -214,9 +216,10 @@ export default function PrivacyPage() {
           <Section title="Feedback">
             <Text>
               When you send feedback in Snapie, it becomes a <strong>public</strong> issue on
-              GitHub. The issue shows your Hive username if you are signed in, your browser and
-              device type, and any screenshot you attach. Leave out anything you don&apos;t want
-              public.
+              GitHub. Along with your message, the issue shows the address of the page you were on
+              when you sent it, your Hive username if you are signed in, your browser and device
+              type, and any screenshot you attach. These are added automatically. Leave out
+              anything you don&apos;t want public.
             </Text>
           </Section>
 
@@ -225,8 +228,9 @@ export default function PrivacyPage() {
               Snapie uses your browser&apos;s local storage to remember who&apos;s signed in,
               drafts, display and chat settings, mutes, game high scores and cached data, so
               pages load faster. This stays on your device. Clearing your site data removes it
-              and signs you out. The only cookie is the Snapie Auth session cookie described
-              above.
+              and signs you out. Snapie sets two cookies: the Snapie Auth session cookie described
+              above, and <code>hive_username</code>, which holds your Hive username for 30 days
+              after you sign in and is removed when you log out.
             </Text>
           </Section>
 
