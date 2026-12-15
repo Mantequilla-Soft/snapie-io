@@ -1,4 +1,4 @@
-import { IMAGE_PROXY_PATH, resolveFeedImageSrc } from './feedImageSrc';
+import { IMAGE_PROXY_PATH, POST_DISPLAY_WIDTH, resolveDisplayImageSrc, resolveFeedImageSrc } from './feedImageSrc';
 
 export type MarkdownImage = {
     alt: string;
@@ -90,18 +90,28 @@ function decodeBasicEntities(value: string): string {
 }
 
 /**
- * Point remote `<img src>` values at `/api/image-proxy`. Same-origin paths
- * and URLs the feed helper refuses are left alone. images.hive.blog is not
- * used as a replacement src.
+ * Point remote `<img src>` values at the display URL: Hive CDN for files
+ * already on images.hive.blog, otherwise `/img/{width}/…`. Same-origin paths
+ * and URLs the feed helper refuses are left alone. GIFs stay on the proxy.
  */
-export function rewriteHtmlImageSrcs(html: string): string {
+export function rewriteHtmlImageSrcs(html: string, width = POST_DISPLAY_WIDTH): string {
     return html.replace(
         /(<img\b[^>]*?\ssrc\s*=\s*)(["'])([\s\S]*?)\2/gi,
         (match, prefix: string, quote: string, rawSrc: string) => {
             const src = decodeBasicEntities(rawSrc);
-            const resolved = resolveFeedImageSrc(src);
-            if (!resolved || !resolved.src.startsWith(`${IMAGE_PROXY_PATH}?`)) return match;
-            if (resolved.src === rawSrc) return match;
+            // Emoji images are 1em and the miss-handler looks for the
+            // original URL inside the proxy query. Do not resize them.
+            if (/hivemoji\.hivelytics\.io/i.test(src)) {
+                const proxied = resolveFeedImageSrc(src);
+                if (!proxied || proxied.src === src) return match;
+                return `${prefix}${quote}${proxied.src}${quote}`;
+            }
+            const resolved = resolveDisplayImageSrc(src, width);
+            if (!resolved || resolved.src === src || resolved.src === rawSrc) return match;
+            const display = resolved.src.startsWith(`${IMAGE_PROXY_PATH}?`)
+                || resolved.src.startsWith('/img/')
+                || resolved.src.startsWith('https://images.hive.blog/');
+            if (!display) return match;
             return `${prefix}${quote}${resolved.src}${quote}`;
         },
     );

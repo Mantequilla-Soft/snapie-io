@@ -14,7 +14,13 @@
  * - Only callers that pass a dimensions map (the post detail column) get any
  *   of this, so Snaps, replies and compose previews are untouched.
  */
-import { IMAGE_PROXY_PATH } from '@/lib/images/feedImageSrc';
+import {
+  cachedDisplaySrcSet,
+  hiveDisplaySrcSet,
+  IMAGE_PROXY_PATH,
+  originalUrlFromDisplaySrc,
+  unwrapHiveDisplayUrl,
+} from '@/lib/images/feedImageSrc';
 import {
   originalUrlFromProxySrc,
   type ImageSize,
@@ -87,6 +93,9 @@ function srcsetFor(src: string, intrinsicWidth: number): string | null {
 function lookupSize(src: string, original: string | null, sizes?: ImageSizeMap | null): ImageSize | undefined {
   if (!sizes) return undefined;
   if (original && sizes[original]) return sizes[original];
+  // A Hive photo is measured at the original file, not the 960px wrapper in the HTML.
+  const hiveOriginal = unwrapHiveDisplayUrl(src);
+  if (hiveOriginal && sizes[hiveOriginal]) return sizes[hiveOriginal];
   if (sizes[src]) return sizes[src];
   return undefined;
 }
@@ -96,7 +105,7 @@ function enhanceTag(tag: string, sizes: ImageSizeMap | null | undefined, sizesAt
   const rawSrc = attr(tag, 'src');
   if (!rawSrc) return tag;
   const src = decodeHtml(rawSrc);
-  const original = originalUrlFromProxySrc(src);
+  const original = originalUrlFromProxySrc(src) ?? originalUrlFromDisplaySrc(src);
   const dims = lookupSize(src, original, sizes);
   const selfClosing = /\/\s*>$/.test(tag);
   let core = tag.replace(/\/\s*>$/, '>').slice(0, -1);
@@ -104,8 +113,11 @@ function enhanceTag(tag: string, sizes: ImageSizeMap | null | undefined, sizesAt
 
   // srcset only together with a width we set ourselves; see the file comment.
   const pinsWidth = Boolean(dims) && !attr(tag, 'width');
-  if (pinsWidth && dims && isProxySrc(src) && !isGifSrc(src, original) && !attr(tag, 'srcset')) {
-    const srcset = srcsetFor(src, dims.width);
+  if (pinsWidth && dims && !isGifSrc(src, original) && !attr(tag, 'srcset')) {
+    const hiveOrCached = hiveDisplaySrcSet(src, dims.width) ?? cachedDisplaySrcSet(src, dims.width);
+    const srcset = hiveOrCached
+      ? hiveOrCached.replace(/&/g, '&amp;')
+      : (isProxySrc(src) ? srcsetFor(src, dims.width) : null);
     if (srcset) {
       extras.push(`srcset="${srcset}"`);
       if (!attr(tag, 'sizes')) extras.push(`sizes="${escapeAttr(sizesAttr)}"`);

@@ -308,7 +308,7 @@ export default function ShortCard({ short, isActive, isPreload, muted, onToggleM
       ) : (
         short.thumbnailUrl && (
           <Box position="absolute" inset="0">
-            <ProxiedImage url={short.thumbnailUrl} alt={short.title} sizes="100vw" />
+            <ProxiedImage url={short.thumbnailUrl} alt={short.title} sizes="100vw" displayWidth={960} />
           </Box>
         )
       )}

@@ -25,6 +25,14 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-14',
+    date: '2026-12-14',
+    title: 'Faster photos',
+    items: [
+      { type: 'improvement', text: 'Photos in the feed and on posts load at the size of the card, from the Hive image network when the file is already there, instead of waiting for Snapie to rebuild a much larger copy.' },
+    ],
+  },
+  {
     id: '2026-12-06',
     date: '2026-12-06',
     title: 'Clearer score-save errors',
