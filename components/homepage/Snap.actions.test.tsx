@@ -58,6 +58,10 @@ vi.mock('@/lib/utils/translationCache', () => ({
 vi.mock('@/lib/utils/detectLanguage', () => ({
   detectLang: () => ({ lang: 'en', confident: true }),
 }));
+// Snap loads the renderer in an effect. This test ends before that import
+// finishes, and under load it then failed with "Cannot load ... after the
+// environment was torn down". Nothing here reads the rendered text.
+vi.mock('@/lib/utils/MarkdownRenderer', () => ({ default: () => '' }));
 vi.mock('@snapie/content-filter', () => ({
   suggestRules: () => [],
 }));
