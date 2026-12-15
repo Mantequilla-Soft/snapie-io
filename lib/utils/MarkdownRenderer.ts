@@ -62,7 +62,7 @@ export default function markdownRenderer(
     };
     // HTML <img> tags, bare image URLs, and hivemoji stay in this string.
     // Markdown images that separateContent lifts into MediaRenderer are not
-    // in it. Remote srcs go through the same-origin proxy, not images.hive.blog.
+    // in it. Hive photos point at images.hive.blog; other photos at /img.
     // width/height and srcset/sizes are added after the rewrite, only for
     // images with known dimensions, so the layout can reserve space and
     // phones get a smaller file.

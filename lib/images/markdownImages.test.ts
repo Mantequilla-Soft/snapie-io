@@ -48,9 +48,8 @@ describe('rewriteHtmlImageSrcs', () => {
             + '<img src="https://i.ytimg.com/vi/abc/sddefault.jpg">'
             + '<img src="https://media0.giphy.com/media/abc/giphy.gif">',
         );
+        expect(html).toContain('/img/960/');
         expect(html).toContain(`${IMAGE_PROXY_PATH}?url=`);
-        expect(html).toContain(encodeURIComponent('https://files.peakd.com/file/a.jpg'));
-        expect(html).toContain(encodeURIComponent('https://i.ytimg.com/vi/abc/sddefault.jpg'));
         expect(html).toContain(encodeURIComponent('https://media0.giphy.com/media/abc/giphy.gif'));
         expect(html).not.toContain('src="https://files.peakd.com');
         expect(html).not.toContain('images.hive.blog/0x0/');

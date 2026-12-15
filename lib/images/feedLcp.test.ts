@@ -47,15 +47,11 @@ describe('homeFeedLcpImageUrl', () => {
     '![](https://images.hive.blog/other.jpg)',
   ].join('\n');
 
-  it('preloads the first plain image through the proxy at 640px', () => {
+  it('preloads the first plain Hive image from the CDN at 640px', () => {
     const url = homeFeedLcpImageUrl(body);
-    expect(url).toBeTruthy();
-    expect(url).toContain('/_next/image?url=');
-    expect(url).toContain('w=640');
-    const decoded = decodeURIComponent(decodeURIComponent(url!));
-    expect(decoded).toContain('/api/image-proxy?url=');
-    expect(decoded).toContain('https://images.hive.blog/photo.jpg');
-    expect(decoded).not.toContain('other.jpg');
+    expect(url).toBe('https://images.hive.blog/640x0/https://images.hive.blog/photo.jpg');
+    expect(url).not.toContain('other.jpg');
+    expect(url).not.toContain('/_next/image');
   });
 
   it('skips a card whose media is a video embed', () => {
@@ -77,7 +73,7 @@ describe('homeFeedLcpImageUrl', () => {
     const photo = '![](https://ipfs.3speak.tv/ipfs/QmExample)';
     expect(hasMarkdownImage(photo)).toBe(true);
     expect(isPlainFeedImageMedia(photo)).toBe(true);
-    expect(homeFeedLcpImageUrl(photo)).toContain('w=640');
+    expect(homeFeedLcpImageUrl(photo)).toContain('/img/640/');
     expect(isPlainFeedImageMedia('https://3speak.tv/watch?v=abc')).toBe(false);
   });
 
@@ -92,8 +88,7 @@ describe('homeFeedLcpImageUrl', () => {
       null,
       '![](https://images.hive.blog/photo.jpg)',
     ]);
-    expect(url).toContain('w=640');
-    expect(decodeURIComponent(url || '')).toContain('/api/image-proxy?url=');
+    expect(url).toBe('https://images.hive.blog/640x0/https://images.hive.blog/photo.jpg');
     expect(firstScreenLcpImageUrl(['just words', null])).toBeNull();
   });
 
@@ -102,8 +97,7 @@ describe('homeFeedLcpImageUrl', () => {
       '![](https://media.giphy.com/media/abc/giphy.gif)',
       '![](https://images.hive.blog/photo.jpg)',
     ]);
-    expect(url).toContain('w=640');
-    expect(decodeURIComponent(decodeURIComponent(url || ''))).toContain('photo.jpg');
+    expect(url).toBe('https://images.hive.blog/640x0/https://images.hive.blog/photo.jpg');
     expect(decodeURIComponent(url || '')).not.toContain('giphy.gif');
     expect(homeFeedLcpImageUrl('![](https://i.imgur.com/anim.GIF)')).toBeNull();
   });
@@ -179,10 +173,7 @@ describe('selectFirstScreenLcpImage', () => {
     expect(probe.mock.calls.map((call) => call[0])).not.toContain('https://media.giphy.com/media/abc/giphy.gif');
     expect(lcpCandidateNeedsProbe('https://media.giphy.com/media/abc/giphy.gif')).toBe(false);
     expect(chosen?.rawUrl).toBe('https://images.hive.blog/small.webp');
-    expect(chosen?.optimizerUrl).toContain('/_next/image?url=');
-    expect(chosen?.optimizerUrl).toContain('w=640');
-    expect(decodeURIComponent(chosen?.optimizerUrl || '')).toContain('/api/image-proxy?url=');
-    expect(decodeURIComponent(decodeURIComponent(chosen?.optimizerUrl || ''))).toContain('small.webp');
+    expect(chosen?.optimizerUrl).toBe('https://images.hive.blog/640x0/https://images.hive.blog/small.webp');
   });
 
   it('defers the GIF and the oversized photo, and keeps the later small photo', async () => {

@@ -43,6 +43,10 @@ const nextConfig = {
     images: {
         // AVIF when the browser asks for it, WebP otherwise. Sharp (a
         // production dependency) does the encode inside /_next/image.
+        // deviceSizes stays at the Next default (up to 3840). Feed and post
+        // photos no longer go through this optimizer at all (Hive CDN or
+        // /img), so nothing in the feed asks for w=1920 and there is no need
+        // to cap the widths other next/image callers can use.
         formats: ['image/avif', 'image/webp'],
         // Fixed partner hosts only. Do not add hostname: '**' — that would
         // let the optimizer fetch whatever URL a client passes. Feed images

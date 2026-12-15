@@ -32,7 +32,7 @@ function MiniPostCard({ title, author, permlink, image, date }: {
       <Flex gap={2} align="flex-start" _hover={{ opacity: 0.8 }} transition="opacity 0.15s">
         {image && (
           <Box position="relative" boxSize="52px" flexShrink={0} borderRadius="md" overflow="hidden" bg="muted">
-            <ProxiedImage url={image} alt={title} sizes="52px" />
+            <ProxiedImage url={image} alt={title} sizes="52px" displayWidth={320} />
           </Box>
         )}
         <Box minW={0}>

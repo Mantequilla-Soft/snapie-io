@@ -28,7 +28,7 @@ export function MoodBadgeIcon({ sku, username, size = '16px' }: MoodBadgeIconPro
         overflow="hidden"
       >
         <Box position="absolute" inset={0}>
-          <ProxiedImage url={badge.imageSrc} alt={badge.label} sizes="48px" />
+          <ProxiedImage url={badge.imageSrc} alt={badge.label} sizes="48px" displayWidth={320} />
         </Box>
       </Box>
     </Tooltip>

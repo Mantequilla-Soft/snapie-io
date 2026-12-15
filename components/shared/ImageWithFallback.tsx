@@ -2,7 +2,8 @@
 import { Box, Skeleton } from '@chakra-ui/react';
 import NextImage, { type ImageLoader } from 'next/image';
 import { memo, useState } from 'react';
-import { resolveFeedImageSrc } from '@/lib/images/feedImageSrc';
+import { useImageRetryOnce } from '@/hooks/useImageRetryOnce';
+import { FEED_DISPLAY_WIDTH, resolveDisplayImageSrc } from '@/lib/images/feedImageSrc';
 import { feedImageLoad, feedLcpImageUrl } from '@/lib/images/feedLcp';
 
 interface ImageWithFallbackProps {
@@ -40,9 +41,9 @@ const feedLcpLoader: ImageLoader = ({ src, quality }) => feedLcpImageUrl(src, qu
  * ever starts loading, so there is nothing left to jump. objectFit="cover"
  * crops to fill it instead of letter-boxing.
  *
- * The bytes come through `next/image`. Remote user-content URLs are rewritten
- * to `/api/image-proxy` (same origin) so the optimizer does not need a
- * wildcard remotePatterns entry. Photos stay `loading="eager"`: the feed
+ * Hive photos load from `images.hive.blog` at 640px. Other photos load from
+ * `/img/640/…`, which is resized once and cacheable at the edge. Photos stay
+ * `loading="eager"`: the feed
  * mounts cards ahead of the viewport, further out than the browser's own
  * lazy-load threshold, so lazy was delaying the fetch until the user was
  * nearly on top of the image. Eager lets a photo start the moment the card
@@ -89,12 +90,21 @@ const ImageWithFallback = memo(function ImageWithFallback({
   defer = false,
   painted = false,
 }: ImageWithFallbackProps) {
-  const [hasError, setHasError] = useState(false);
+  // One retry before the tile: a 429 or a dropped request is usually gone a moment later.
+  const retry = useImageRetryOnce();
   const [isLoaded, setIsLoaded] = useState(false);
-  const resolved = resolveFeedImageSrc(url);
+  const resolved = resolveDisplayImageSrc(url, FEED_DISPLAY_WIDTH);
 
-  if (hasError || !resolved) {
+  if (retry.failed || !resolved) {
     return <ImageFallback />;
+  }
+  if (retry.waiting) {
+    // Same 4/3 box, so the card height does not move while the retry waits.
+    return (
+      <Box position="relative" aspectRatio={IMAGE_ASPECT_RATIO} width="100%">
+        <Skeleton position="absolute" inset={0} speed={0.9} />
+      </Box>
+    );
   }
 
   const load = feedImageLoad(url, { priority, defer });
@@ -107,12 +117,13 @@ const ImageWithFallback = memo(function ImageWithFallback({
     <Box position="relative" aspectRatio={IMAGE_ASPECT_RATIO} width="100%">
       {hiddenUntilLoad && !isLoaded && <Skeleton position="absolute" inset={0} speed={0.9} />}
       <NextImage
+        key={retry.attempt}
         src={resolved.src}
         alt={alt}
         width={FEED_IMAGE_WIDTH}
         height={FEED_IMAGE_HEIGHT}
         sizes={FEED_IMAGE_SIZES}
-        loader={immediate && !resolved.unoptimized ? feedLcpLoader : undefined}
+        loader={resolved.unoptimized ? undefined : feedLcpLoader}
         priority={load.priority}
         loading={load.loading}
         fetchPriority={load.fetchPriority}
@@ -129,7 +140,7 @@ const ImageWithFallback = memo(function ImageWithFallback({
             : null),
         }}
         onLoad={() => setIsLoaded(true)}
-        onError={() => setHasError(true)}
+        onError={retry.onError}
       />
     </Box>
   );
