@@ -59,25 +59,35 @@ describe('feedCache', () => {
 
   it('puts a fresh first page on top and keeps the posts already scrolled to', () => {
     const merged = mergeFreshFirstPage(
-      [{ permlink: 'a' }, { permlink: 'b' }, { permlink: 'c' }],
-      [{ permlink: 'n' }, { permlink: 'b' }],
+      [{ author: 'u', permlink: 'a' }, { author: 'u', permlink: 'b' }, { author: 'u', permlink: 'c' }],
+      [{ author: 'u', permlink: 'n' }, { author: 'u', permlink: 'b' }],
     );
     expect(merged.replaced).toBe(false);
     expect(merged.items.map(i => i.permlink)).toEqual(['n', 'b', 'a', 'c']);
-    expect(mergeFreshFirstPage([], [{ permlink: 'x' }]).items.map(i => i.permlink)).toEqual(['x']);
+    expect(mergeFreshFirstPage([], [{ author: 'u', permlink: 'x' }]).items.map(i => i.permlink)).toEqual(['x']);
   });
 
   it('replaces the list when the fresh page does not meet it, so no posts are hidden between them', () => {
     const merged = mergeFreshFirstPage(
-      [{ permlink: 'a' }, { permlink: 'b' }],
-      [{ permlink: 'n1' }, { permlink: 'n2' }],
+      [{ author: 'u', permlink: 'a' }, { author: 'u', permlink: 'b' }],
+      [{ author: 'u', permlink: 'n1' }, { author: 'u', permlink: 'n2' }],
     );
     expect(merged.replaced).toBe(true);
     expect(merged.items.map(i => i.permlink)).toEqual(['n1', 'n2']);
   });
 
+  it('tells posts apart by author as well as permlink', () => {
+    const merged = mergeFreshFirstPage(
+      [{ author: 'alice', permlink: 'p' }, { author: 'alice', permlink: 'q' }],
+      [{ author: 'bob', permlink: 'p' }],
+    );
+    // bob/p is not alice/p: no overlap, so the list starts over from the new page.
+    expect(merged.replaced).toBe(true);
+    expect(merged.items.map(i => `${i.author}/${i.permlink}`)).toEqual(['bob/p']);
+  });
+
   it('keeps the list when the fresh page is empty', () => {
-    const merged = mergeFreshFirstPage([{ permlink: 'a' }], []);
+    const merged = mergeFreshFirstPage([{ author: 'u', permlink: 'a' }], []);
     expect(merged.replaced).toBe(false);
     expect(merged.items.map(i => i.permlink)).toEqual(['a']);
   });

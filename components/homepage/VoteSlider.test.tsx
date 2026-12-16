@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi } from 'vitest';
 import { render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
 import { ChakraProvider } from '@chakra-ui/react';
 import VoteControls from './VoteSlider';
 
@@ -23,5 +24,21 @@ describe('VoteControls', () => {
     );
 
     expect(screen.getByRole('button', { name: 'Vote' })).toBeTruthy();
+  });
+
+  it("shows the viewer's own vote once the vote list arrives after the first render", () => {
+    const onVote = vi.fn(async () => ({ success: true }));
+    const ui = (voted: boolean): ReactElement => (
+      <ChakraProvider>
+        <VoteControls initialVoted={voted} initialVoteCount={3} onVote={onVote} />
+      </ChakraProvider>
+    );
+    const { container, rerender } = render(ui(false));
+    expect(container.querySelector('.is-voted')).toBeNull();
+    rerender(ui(true));
+    expect(container.querySelector('.is-voted')).not.toBeNull();
+    // Same votes, now known to include the viewer's: the count does not move.
+    expect(container.textContent).toContain('3');
+    expect(container.textContent).not.toContain('4');
   });
 });

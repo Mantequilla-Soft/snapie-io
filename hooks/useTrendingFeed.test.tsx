@@ -188,6 +188,29 @@ describe('useTrendingFeed.refreshComment', () => {
     expect(getPostMock).toHaveBeenCalledWith('someone', 'target');
   });
 
+  it('writes the reconciled votes into the restore cache, so a quick return keeps them', async () => {
+    global.fetch = vi.fn(async () => ({
+      ok: true,
+      json: async () => ({ items: [candidate('target', { active_votes: [{ voter: 'alice' }] })], hasMore: false }),
+    }) as Response);
+    const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+    await waitFor(() => expect(result.current.comments).toHaveLength(1));
+    getPostMock.mockResolvedValueOnce({
+      active_votes: [{ voter: 'alice' }, { voter: 'carol' }],
+      pending_payout_value: '0.164 HBD',
+      total_payout_value: '0.000 HBD',
+      curator_payout_value: '0.000 HBD',
+      net_rshares: 1,
+    });
+    await act(async () => { await result.current.refreshComment('someone', 'target'); });
+
+    // Leave and come back inside the fresh window: restored from the cache.
+    rerender({ enabled: false });
+    rerender({ enabled: true });
+    expect((result.current.comments[0] as any).active_votes).toHaveLength(2);
+    expect((result.current.comments[0] as any).pending_payout_value).toBe('0.164 HBD');
+  });
+
   it('leaves the existing data in place if the refetch fails', async () => {
     global.fetch = vi.fn(async () => ({
       ok: true,
@@ -326,6 +349,29 @@ describe('useTrendingFeed keeps its data', () => {
       await act(async () => { release(pageResponse(['p1', 'p2'], true)); });
       await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['p1', 'p2', 'p3']));
       expect(String((global.fetch as any).mock.calls[0][0])).toContain('offset=2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('restarts paging from the refreshed first page, reading past pages already on screen', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      global.fetch = vi.fn(async () => pageResponse(['p1', 'p2'], true));
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['p1', 'p2']));
+      rerender({ enabled: false });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      global.fetch = vi.fn(async () => pageResponse(['new', 'p1'], true));
+      rerender({ enabled: true });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['new', 'p1', 'p2']));
+
+      // The rebuilt pool is read from just after its new first page. Its
+      // next page only holds p2 (on screen), so the one after is read too.
+      global.fetch = vi.fn(async (url: unknown) => (String(url).includes('offset=2') ? pageResponse(['p2'], true) : pageResponse(['p9'])));
+      await act(async () => { result.current.loadNextPage(); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['new', 'p1', 'p2', 'p9']));
+      expect((global.fetch as any).mock.calls.map((call: unknown[]) => String(call[0]).match(/offset=\d+/)?.[0])).toEqual(['offset=2', 'offset=3']);
     } finally {
       vi.useRealTimers();
     }

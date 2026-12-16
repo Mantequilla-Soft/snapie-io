@@ -1,5 +1,5 @@
 import { Box, Button, Flex, Slider, SliderTrack, SliderFilledTrack, SliderThumb, useToast } from '@chakra-ui/react';
-import { memo, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { FaHeart, FaRegHeart } from 'react-icons/fa';
 import { useRememberedVoteWeight } from '@/hooks/useRememberedVoteWeight';
 import VotersModal from '@/components/shared/VotersModal';
@@ -23,6 +23,19 @@ const VoteControls = memo(({ initialVoted, initialVoteCount, onVote, onVoteOptim
     const { weight: sliderValue, setWeight: setSliderValue, rememberWeight } = useRememberedVoteWeight(5);
     const [isVoting, setIsVoting] = useState(false);
     const toast = useToast();
+
+    // A card can start without the vote list (a server-rendered or route
+    // page carries only the count) and get it later from the viewport
+    // reconcile. Take that in, so the heart shows the viewer's own vote and
+    // a second tap is not counted as a new vote. Never while a vote is in
+    // flight, and never below the local count: a vote the chain has not
+    // indexed yet must not be undone by older data.
+    useEffect(() => {
+        if (isVoting) return;
+        if (initialVoted) setVoted(true);
+        setVoteCount(prev => Math.max(prev, initialVoteCount));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [initialVoted, initialVoteCount]);
 
     async function handleVote() {
         // Optimistic update

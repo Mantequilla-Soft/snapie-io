@@ -11,7 +11,7 @@ import { usePatronStatus } from './usePatronStatus';
 import type { PublicSnapPage } from '@/lib/hive/publicSnapPage';
 import { fetchCommunityPage } from '@/lib/feed/communityFeedClient';
 import { COMMUNITY_FEED_KEY } from '@/lib/feed/communityFeedClient';
-import { FEED_FRESH_MS, getFeedCache } from '@/lib/feed/feedCache';
+import { FEED_FRESH_MS, getFeedCache, postKey } from '@/lib/feed/feedCache';
 
 interface lastContainerInfo {
   permlink: string;
@@ -379,6 +379,9 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
     isFetchingRef.current = false;
     if (kept && kept.comments.length > 0) {
       lastContainerRef.current = kept.cursor;
+      // The restored list's own age, so leaving again saves it with that
+      // age and not the age of the tab we came from.
+      lastFetchedAtRef.current = kept.at;
       fetchedPermlinksRef.current = new Set(kept.permlinks);
       setComments(kept.comments);
       setHasMore(kept.hasMore);
@@ -491,8 +494,8 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
           // Putting it on top would leave a hole between it and the kept
           // posts that paging never fills (the cursor is at the kept tail),
           // so start the tab over from the head page instead.
-          const kept = new Set(liveRef.current.comments.map((post) => post.permlink));
-          const meetsKept = !hasMoreData || newSnaps.some((snap) => kept.has(snap.permlink));
+          const kept = new Set(liveRef.current.comments.map(postKey));
+          const meetsKept = !hasMoreData || newSnaps.some((snap) => kept.has(postKey(snap)));
           if (!meetsKept) {
             lastContainerRef.current = headCursor;
             fetchedPermlinksRef.current = new Set(newSnaps.map((snap) => snap.permlink));

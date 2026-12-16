@@ -8,6 +8,9 @@ import { filterMutedAuthors } from '@/lib/hive/filterMutedAuthors';
 import { discoveryFeedKey, fetchDiscoveryPage } from '@/lib/feed/discoveryFeedClient';
 import { getFeedCache, isFeedCacheFresh, mergeFreshFirstPage, setFeedCache } from '@/lib/feed/feedCache';
 
+/** Pages a "load more" may read past when all they hold is already on screen. */
+const MAX_ALREADY_SEEN_PAGES = 5;
+
 const NO_FILTER: ContentFilter = () => false;
 
 interface UseTrendingFeedProps {
@@ -75,6 +78,8 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
     const loadMoreQueuedRef = useRef(false);
     const refreshingRef = useRef(false);
     const cacheKey = discoveryFeedKey(endpoint, extraQuery);
+    const cacheKeyRef = useRef(cacheKey);
+    cacheKeyRef.current = cacheKey;
 
     const commit = useCallback((items: ExtendedComment[], more: boolean, key: string, fetchedAt?: number) => {
         itemsRef.current = items;
@@ -94,14 +99,22 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
         if (isFetchingRef.current) return;
         isFetchingRef.current = true;
         setIsLoading(true);
-        const offset = reset ? 0 : offsetRef.current;
+        let offset = reset ? 0 : offsetRef.current;
         try {
-            const data = await fetchDiscoveryPage(endpoint, extraQuery, offset);
+            let data = await fetchDiscoveryPage(endpoint, extraQuery, offset);
             if (generationRef.current !== myGeneration) return; // superseded by a newer generation
-            const items = data.items;
-            const fresh = items.filter(item => !seenPermlinksRef.current.has(item.permlink));
+            let fresh = data.items.filter(item => !seenPermlinksRef.current.has(item.permlink));
+            // After a refresh restarts paging, the next pages can hold only
+            // posts already on screen. Read on, a few pages at most, so the
+            // list still grows and the scroll trigger is not left waiting.
+            for (let skipped = 0; !reset && fresh.length === 0 && data.hasMore && data.items.length > 0 && skipped < MAX_ALREADY_SEEN_PAGES; skipped++) {
+                offset += data.items.length;
+                data = await fetchDiscoveryPage(endpoint, extraQuery, offset);
+                if (generationRef.current !== myGeneration) return;
+                fresh = data.items.filter(item => !seenPermlinksRef.current.has(item.permlink));
+            }
             fresh.forEach(item => seenPermlinksRef.current.add(item.permlink));
-            offsetRef.current = offset + items.length;
+            offsetRef.current = offset + data.items.length;
             commit(reset ? fresh : [...itemsRef.current, ...fresh], data.hasMore, cacheKey, reset ? Date.now() : undefined);
         } catch {
             if (generationRef.current === myGeneration) setHasMore(false);
@@ -123,18 +136,18 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
         try {
             const data = await fetchDiscoveryPage(endpoint, extraQuery, 0);
             if (generationRef.current !== myGeneration) return;
-            const previous = itemsRef.current;
-            const { items: merged, replaced } = mergeFreshFirstPage(previous, data.items);
+            const { items: merged, replaced } = mergeFreshFirstPage(itemsRef.current, data.items);
             if (replaced) {
-                // The new page does not meet the old list: start paging over from it.
+                // The new page does not meet the old list: drop the old list.
                 seenPermlinksRef.current = new Set(merged.map(item => item.permlink));
-                offsetRef.current = data.items.length;
-                commit(merged, data.hasMore, cacheKey, Date.now());
-                return;
+            } else {
+                merged.forEach(item => seenPermlinksRef.current.add(item.permlink));
             }
-            merged.forEach(item => seenPermlinksRef.current.add(item.permlink));
-            offsetRef.current = Math.max(offsetRef.current, data.items.length);
-            commit(merged, previous.length > data.items.length ? hasMoreRef.current : data.hasMore, cacheKey, Date.now());
+            // Either way paging restarts from the new first page: the pool may
+            // have been rebuilt in a new order, so the old offset can point
+            // past posts not seen yet. Posts already on screen are skipped.
+            offsetRef.current = data.items.length;
+            commit(merged, data.hasMore, cacheKey, Date.now());
         } catch {
             // Keep the cached posts.
         } finally {
@@ -233,6 +246,27 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
                 itemsRef.current = next;
                 return next;
             });
+            // The restore cache too, or a return to this tab inside the fresh
+            // window would bring the old votes and payout back.
+            const key = cacheKeyRef.current;
+            const entry = getFeedCache<ExtendedComment>(key);
+            if (entry?.items.some(c => c.author === author && c.permlink === permlink)) {
+                setFeedCache(key, {
+                    ...entry,
+                    items: entry.items.map(c =>
+                        c.author === author && c.permlink === permlink
+                            ? {
+                                ...c,
+                                active_votes: fresh.active_votes,
+                                pending_payout_value: fresh.pending_payout_value,
+                                total_payout_value: fresh.total_payout_value,
+                                curator_payout_value: fresh.curator_payout_value,
+                                net_rshares: fresh.net_rshares,
+                            }
+                            : c
+                    ),
+                });
+            }
         } catch {
             // Leave the optimistic value in place on failure.
         }
