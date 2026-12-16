@@ -9,6 +9,9 @@ import { usePersonalMuteFilter } from '@/hooks/usePersonalMuteFilter';
 import { filterMutedAuthors } from '@/lib/hive/filterMutedAuthors';
 import { usePatronStatus } from './usePatronStatus';
 import type { PublicSnapPage } from '@/lib/hive/publicSnapPage';
+import { fetchCommunityPage } from '@/lib/feed/communityFeedClient';
+import { COMMUNITY_FEED_KEY } from '@/lib/feed/communityFeedClient';
+import { FEED_FRESH_MS, getFeedCache } from '@/lib/feed/feedCache';
 
 interface lastContainerInfo {
   permlink: string;
@@ -32,6 +35,18 @@ interface UseSnapsProps {
    *  that filter; a logged-in username or muted tags still refetch. */
   initialPage?: PublicSnapPage | null;
 }
+
+/** What one tab had on screen when the visitor left it. */
+interface FeedSnapshot {
+  comments: ExtendedComment[];
+  hasMore: boolean;
+  cursor: lastContainerInfo | null;
+  permlinks: Set<string>;
+  at: number;
+}
+
+/** Tabs kept per mounted feed: For You, Latest, Following, Patrons, plus a log-in or two. */
+const MAX_SNAPSHOTS = 8;
 
 export const useSnaps = ({ filterType = 'community', username, skip = false, initialPage = null }: UseSnapsProps = {}) => {
   // A stable, value-compared key (not the array reference) for the reset
@@ -77,6 +92,21 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
   const [hasFetchedOnce, setHasFetchedOnce] = useState(hasSeed);
   const [followingListLoaded, setFollowingListLoaded] = useState(false);
   const [fetchTrigger, setFetchTrigger] = useState(0);
+
+  // Each tab keeps its posts. Leaving a tab saves what it showed; coming
+  // back shows that list at once and refreshes the top of it in the
+  // background (see the reset effect and `pendingRefreshRef`).
+  const feedKey = `${filterType}|${username ?? ''}|${mutedTagsKey}`;
+  const stateKeyRef = useRef(feedKey);
+  const snapshotsRef = useRef<Map<string, FeedSnapshot>>(new Map());
+  const lastFetchedAtRef = useRef(Date.now());
+  const pendingRefreshRef = useRef(false);
+  // Set by the reset effect for the rest of one commit; see the fetch effect.
+  const skipFetchOnceRef = useRef(false);
+  // An explicit refresh skips the short-lived first-page reuse in the community route client.
+  const forceFreshRef = useRef(false);
+  const liveRef = useRef({ comments, hasMore, hasFetchedOnce });
+  liveRef.current = { comments, hasMore, hasFetchedOnce };
 
   const pageMinSize = 10;
   // Safety cap on how many snap containers a single fetch will scan looking
@@ -169,7 +199,34 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
   // running to completion in the background, and we skip writing
   // lastContainerRef when cancelled so a stale fetch can never clobber the
   // pagination cursor a newer fetch is relying on.
-  async function getMoreSnaps(isCancelled: () => boolean): Promise<{ comments: ExtendedComment[]; hasMoreData: boolean }> {
+  async function getMoreSnaps(
+    isCancelled: () => boolean,
+    { fromHead = false }: { fromHead?: boolean } = {},
+  ): Promise<{ comments: ExtendedComment[]; hasMoreData: boolean; cursor: lastContainerInfo | null }> {
+    // The public For You page (no muted tags) is walked on the server in one
+    // request a CDN can keep, and can be prefetched. Personal mutes are
+    // applied below the hook (visibleComments). If the route fails, the
+    // browser walks Hive itself, as it always did.
+    if (filterType === 'community' && mutedTagsKey === '') {
+      mutedDuringFetchRef.current = new Set();
+      try {
+        const cursor = fromHead ? null : lastContainerRef.current;
+        const force = forceFreshRef.current;
+        const page = await fetchCommunityPage(cursor, { force });
+        if (isCancelled()) return { comments: [], hasMoreData: true, cursor: null };
+        forceFreshRef.current = false;
+        if (!fromHead) lastContainerRef.current = page.cursor;
+        const visible = page.comments
+          .filter(c => !mutedDuringFetchRef.current.has(c.author.toLowerCase()))
+          .filter(c => !contentFilterStore.getState().filter(c));
+        visible.forEach(c => fetchedPermlinksRef.current.add(c.permlink));
+        return { comments: visible, hasMoreData: page.hasMore, cursor: page.cursor };
+      } catch {
+        if (isCancelled()) return { comments: [], hasMoreData: true, cursor: null };
+        // Fall through to the walk below.
+      }
+    }
+
     const tag = process.env.NEXT_PUBLIC_HIVE_COMMUNITY_TAG || ''
     const author = "peak.snaps";
     const limit = 3;
@@ -177,8 +234,9 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
 
     let hasMoreData = true; // To track if there are more containers to fetch
     let containersScanned = 0;
-    let permlink = lastContainerRef.current?.permlink || "";
-    let date = lastContainerRef.current?.date || new Date().toISOString();
+    const start = fromHead ? null : lastContainerRef.current;
+    let permlink = start?.permlink || "";
+    let date = start?.date || new Date().toISOString();
 
     // Mutes that happened before this snapshot are in the list getMutedList
     // returns (including pending). Clear first so an unmute isn't stuck in
@@ -246,11 +304,28 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
     // Update the lastContainerRef state for the next API call — but not if
     // this fetch was cancelled, since a stale fetch's cursor position isn't
     // valid for whatever filter/page is current now.
-    if (!isCancelled()) {
+    if (!isCancelled() && !fromHead) {
       lastContainerRef.current = { permlink, date };
     }
 
-    return { comments: allFilteredComments, hasMoreData };
+    return { comments: allFilteredComments, hasMoreData, cursor: permlink ? { permlink, date } : start };
+  }
+
+  // A For You page the prefetch already brought in, for a tab this hook has
+  // not shown yet. Same shape as a saved tab, so the first visit paints it
+  // at once instead of showing a spinner for a request that is already done.
+  function communityPageFromPrefetch(): FeedSnapshot | undefined {
+    if (filterType !== 'community' || mutedTagsKey !== '') return undefined;
+    const cached = getFeedCache<ExtendedComment>(COMMUNITY_FEED_KEY);
+    if (!cached || cached.items.length === 0) return undefined;
+    const visible = cached.items.filter(c => !contentFilterStore.getState().filter(c));
+    return {
+      comments: visible,
+      hasMore: cached.hasMore,
+      cursor: cached.cursor,
+      permlinks: new Set(visible.map(c => c.permlink)),
+      at: cached.fetchedAt,
+    };
   }
 
   // Reset when filter changes. The mount pass keeps a server-rendered public
@@ -261,16 +336,79 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
     if (!leftSeedRef.current && publicDefault && initialPage && initialPage.comments.length > 0 && !skip) {
       return;
     }
+    // Another source is covering this tab (blended Latest, For You or
+    // Trending pools). Leave what is here alone; it is saved when the
+    // visitor moves to a tab this hook serves.
+    if (skip) return;
     leftSeedRef.current = true;
+
+    const previousKey = stateKeyRef.current;
+    const live = liveRef.current;
+    const liveHasPosts = live.hasFetchedOnce && live.comments.length > 0;
+    if (previousKey !== feedKey && liveHasPosts) {
+      snapshotsRef.current.delete(previousKey);
+      snapshotsRef.current.set(previousKey, {
+        comments: live.comments,
+        hasMore: live.hasMore,
+        cursor: lastContainerRef.current,
+        permlinks: new Set(fetchedPermlinksRef.current),
+        at: lastFetchedAtRef.current,
+      });
+      while (snapshotsRef.current.size > MAX_SNAPSHOTS) {
+        const oldest = snapshotsRef.current.keys().next().value;
+        if (oldest === undefined) break;
+        snapshotsRef.current.delete(oldest);
+      }
+    }
+    stateKeyRef.current = feedKey;
+
+    // Same tab, and a fetch for it is still running (a first load or a
+    // "load more"): the effect re-ran for skip or initialPage only. Let that
+    // fetch land; restoring or refreshing here would mark it stale and drop
+    // the page it is bringing in.
+    if (previousKey === feedKey && isFetchingRef.current) return;
+
+    // The tab's own list: the one on screen when the key did not change
+    // (this effect re-ran for another reason), or the saved one.
+    const kept: FeedSnapshot | undefined = (previousKey === feedKey
+      ? (liveHasPosts
+        ? { comments: live.comments, hasMore: live.hasMore, cursor: lastContainerRef.current, permlinks: fetchedPermlinksRef.current, at: lastFetchedAtRef.current }
+        : undefined)
+      : snapshotsRef.current.get(feedKey)) ?? communityPageFromPrefetch();
+
+    isFetchingRef.current = false;
+    if (kept && kept.comments.length > 0) {
+      lastContainerRef.current = kept.cursor;
+      fetchedPermlinksRef.current = new Set(kept.permlinks);
+      setComments(kept.comments);
+      setHasMore(kept.hasMore);
+      setHasFetchedOnce(true);
+      // currentPage is left as it is: it only counts "load more" requests,
+      // and resetting it would run the fetch effect for a list we just restored.
+      if (Date.now() - kept.at >= FEED_FRESH_MS) {
+        // Show the kept posts now; pull the newest ones in behind them.
+        pendingRefreshRef.current = true;
+        setFetchTrigger(prev => prev + 1);
+      } else {
+        // Fresh enough. Drop any walk still running for the tab we left, and
+        // keep this commit's fetch effect (the mount pass) from paging on.
+        fetchGenerationRef.current += 1;
+        skipFetchOnceRef.current = true;
+        setIsLoading(false);
+      }
+      return;
+    }
+
     lastContainerRef.current = null;
     fetchedPermlinksRef.current.clear();
-    isFetchingRef.current = false;
     setComments([]);
     setHasMore(true);
     setHasFetchedOnce(false);
     setCurrentPage(1);
     setFetchTrigger(prev => prev + 1);
-  }, [filterType, username, mutedTagsKey, initialPage, skip]);
+    // feedKey stands for filterType, username and mutedTagsKey.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [feedKey, filterType, username, mutedTagsKey, initialPage, skip]);
 
   // A mute that succeeds while this walk is on screen has to drop that
   // author now. The next page would also hide them once getMutedList
@@ -288,6 +426,10 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
     // A caller (currently: the blended feed standing in for 'all') is covering
     // this filter already — don't duplicate the RPC walk in the background.
     if (skip) {
+      return;
+    }
+    // The reset effect just put a fresh list on screen. Nothing to fetch.
+    if (skipFetchOnceRef.current) {
       return;
     }
     // Mount of the public Latest page: the server already rendered this
@@ -327,15 +469,45 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
       if (isFetchingRef.current) return;
       isFetchingRef.current = true;
       const myGeneration = ++fetchGenerationRef.current;
+      // A visit back to a tab that kept its posts: fetch from the head and
+      // put what is new on top, without touching the paging cursor.
+      const refreshing = pendingRefreshRef.current;
+      pendingRefreshRef.current = false;
       setIsLoading(true);
       const isStale = () => fetchGenerationRef.current !== myGeneration;
       try {
-        const { comments: newSnaps, hasMoreData } = await getMoreSnaps(isStale);
+        const { comments: newSnaps, hasMoreData, cursor: headCursor } = await getMoreSnaps(isStale, { fromHead: refreshing });
         // A newer generation only exists if some other instance got past the
         // lock above — which only happens after a real filter/page switch
         // force-clears isFetchingRef. That instance's results are the ones
         // that should win, so discard ours.
         if (isStale()) return;
+        lastFetchedAtRef.current = Date.now();
+
+        if (refreshing) {
+          // The head page has to meet the kept list. If none of its posts
+          // are already on screen (and the walk did not reach the end),
+          // more was posted while the visitor was away than one page holds.
+          // Putting it on top would leave a hole between it and the kept
+          // posts that paging never fills (the cursor is at the kept tail),
+          // so start the tab over from the head page instead.
+          const kept = new Set(liveRef.current.comments.map((post) => post.permlink));
+          const meetsKept = !hasMoreData || newSnaps.some((snap) => kept.has(snap.permlink));
+          if (!meetsKept) {
+            lastContainerRef.current = headCursor;
+            fetchedPermlinksRef.current = new Set(newSnaps.map((snap) => snap.permlink));
+            setHasMore(hasMoreData);
+            setComments(newSnaps.filter((snap) => !mutedDuringFetchRef.current.has(snap.author.toLowerCase())));
+            return;
+          }
+          setComments((prevPosts) => {
+            const blocked = mutedDuringFetchRef.current;
+            const have = new Set(prevPosts.map((post) => post.permlink));
+            const fresh = newSnaps.filter((snap) => !blocked.has(snap.author.toLowerCase()) && !have.has(snap.permlink));
+            return fresh.length === 0 ? prevPosts : [...fresh, ...prevPosts];
+          });
+          return;
+        }
 
         setHasMore(hasMoreData);
 
@@ -364,6 +536,11 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, fetchTrigger, patronsGate, skip]);
 
+  // The skip above covers one commit only.
+  useEffect(() => {
+    skipFetchOnceRef.current = false;
+  });
+
   // Load the next page with throttling — ref-based so the flag survives re-renders
   const loadNextPage = useCallback(() => {
     if (isLoading || !hasMore || isThrottledRef.current) return;
@@ -373,6 +550,8 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
   }, [isLoading, hasMore]);
 
   const refresh = () => {
+    forceFreshRef.current = true;
+    pendingRefreshRef.current = false;
     lastContainerRef.current = null;
     fetchedPermlinksRef.current.clear();
     isFetchingRef.current = false;
