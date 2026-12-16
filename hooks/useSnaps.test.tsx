@@ -650,5 +650,7 @@ describe('useSnaps For You through the public route', () => {
     await waitFor(() => expect(result.current.comments).toHaveLength(2));
     await act(async () => { result.current.refresh(); });
     await waitFor(() => expect((global.fetch as any).mock.calls).toHaveLength(2));
+    // Past the route's and the CDN's caches too, not only the browser's.
+    expect((global.fetch as any).mock.calls[1]).toEqual(['/api/feed/community?fresh=1', { cache: 'no-store' }]);
   });
 });

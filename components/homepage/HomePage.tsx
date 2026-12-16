@@ -124,7 +124,7 @@ export default function Home({
 
   const { username: user, isLoggedIn } = useCurrentUser();
   const { settings } = useUserSettings();
-  const { filter: contentFilter } = useContentFilter();
+  const { filter: contentFilter, key: mutedTagsKey } = useContentFilter();
 
   useEffect(() => {
     const loadCommunityInfo = async () => {
@@ -259,12 +259,14 @@ export default function Home({
   // Warm For You while Latest (or any other tab) is on screen, so the click
   // finds posts already in the client cache. Allowlisted accounts load a
   // discovery pool; everyone else loads the public community page.
-  const forYouTarget = useMemo<ForYouPrefetchTarget>(() => {
-    if (!showTrendingTab) return { kind: 'community' };
+  // Viewers with muted tags walk For You in the browser (useSnaps), so the
+  // public page would never be used: no prefetch for them.
+  const forYouTarget = useMemo<ForYouPrefetchTarget | null>(() => {
+    if (!showTrendingTab) return mutedTagsKey === '' ? { kind: 'community' } : null;
     return isColdStart
       ? { kind: 'discovery', endpoint: '/api/discovery/foryou-candidates', extraQuery: personalMuteQuery }
       : { kind: 'discovery', endpoint: '/api/discovery/foryou-warm', extraQuery: warmExtraQuery };
-  }, [showTrendingTab, isColdStart, personalMuteQuery, warmExtraQuery]);
+  }, [showTrendingTab, isColdStart, personalMuteQuery, warmExtraQuery, mutedTagsKey]);
   const prefetchForYouNow = useForYouPrefetch(
     forYouTarget,
     activeFilter !== 'community' && activeFeedData.hasFetchedOnce,

@@ -284,6 +284,53 @@ describe('useTrendingFeed keeps its data', () => {
     }
   });
 
+  it('keeps the posts on an error response, and tries again on the next return', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      rerender({ enabled: false });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      global.fetch = vi.fn(async () => ({ ok: false, status: 500, json: async () => ({ error: 'down' }) } as Response));
+
+      rerender({ enabled: true });
+      await waitFor(() => expect((global.fetch as any).mock.calls).toHaveLength(1));
+      await act(async () => { await Promise.resolve(); });
+      expect(result.current.comments.map(c => c.permlink)).toEqual(['good', 'spammy']);
+
+      // Not stamped fresh: coming back right away refreshes again.
+      rerender({ enabled: false });
+      rerender({ enabled: true });
+      await waitFor(() => expect((global.fetch as any).mock.calls).toHaveLength(2));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('runs a "load more" that came in during the quiet refresh once it is done', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      global.fetch = vi.fn(async () => pageResponse(['p1', 'p2'], true));
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['p1', 'p2']));
+      rerender({ enabled: false });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      let release: (res: Response) => void = () => undefined;
+      global.fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+
+      rerender({ enabled: true });
+      await act(async () => { result.current.loadNextPage(); });
+      expect((global.fetch as any).mock.calls).toHaveLength(1);
+
+      global.fetch = vi.fn(async () => pageResponse(['p3']));
+      await act(async () => { release(pageResponse(['p1', 'p2'], true)); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['p1', 'p2', 'p3']));
+      expect(String((global.fetch as any).mock.calls[0][0])).toContain('offset=2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the posts when the background refresh fails', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

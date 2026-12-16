@@ -13,14 +13,16 @@ export const COMMUNITY_FEED_ENDPOINT = '/api/feed/community';
 /** One key: the public page does not depend on who is looking. */
 export const COMMUNITY_FEED_KEY = COMMUNITY_FEED_ENDPOINT;
 
-function pageUrl(cursor: SnapFeedCursor | null): string {
-  if (!cursor) return COMMUNITY_FEED_ENDPOINT;
+function pageUrl(cursor: SnapFeedCursor | null, fresh = false): string {
+  // `fresh` is its own URL, so no CDN copy of the plain first page answers it.
+  if (!cursor) return fresh ? `${COMMUNITY_FEED_ENDPOINT}?fresh=1` : COMMUNITY_FEED_ENDPOINT;
   const params = new URLSearchParams({ permlink: cursor.permlink, date: cursor.date });
   return `${COMMUNITY_FEED_ENDPOINT}?${params.toString()}`;
 }
 
-async function requestPage(cursor: SnapFeedCursor | null): Promise<PublicSnapPage> {
-  const res = await fetch(pageUrl(cursor));
+async function requestPage(cursor: SnapFeedCursor | null, fresh = false): Promise<PublicSnapPage> {
+  const url = pageUrl(cursor, fresh);
+  const res = await (fresh ? fetch(url, { cache: 'no-store' }) : fetch(url));
   if (!res.ok) throw new Error(`community feed ${res.status}`);
   const data = await res.json();
   if (!data || !Array.isArray(data.comments)) throw new Error('community feed: bad payload');
@@ -30,7 +32,8 @@ async function requestPage(cursor: SnapFeedCursor | null): Promise<PublicSnapPag
 /**
  * One page from the server. The first page is shared with any prefetch in
  * flight, and a first page under FEED_FRESH_MS old is reused. `force` skips
- * that reuse (an explicit refresh).
+ * that reuse (an explicit refresh) and asks the route for a page newer than
+ * its own and the CDN's caches.
  */
 export function fetchCommunityPage(cursor: SnapFeedCursor | null, options: { force?: boolean } = {}): Promise<PublicSnapPage> {
   if (cursor) return requestPage(cursor);
@@ -38,8 +41,9 @@ export function fetchCommunityPage(cursor: SnapFeedCursor | null, options: { for
   if (!options.force && cached && isFeedCacheFresh(cached)) {
     return Promise.resolve({ comments: cached.items, hasMore: cached.hasMore, cursor: cached.cursor });
   }
-  return loadOnce(COMMUNITY_FEED_KEY, async () => {
-    const page = await requestPage(null);
+  const fresh = Boolean(options.force);
+  return loadOnce(fresh ? `${COMMUNITY_FEED_KEY}#fresh` : COMMUNITY_FEED_KEY, async () => {
+    const page = await requestPage(null, fresh);
     setFeedCache<ExtendedComment>(COMMUNITY_FEED_KEY, {
       items: page.comments,
       hasMore: page.hasMore,

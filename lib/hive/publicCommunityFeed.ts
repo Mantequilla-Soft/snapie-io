@@ -92,3 +92,26 @@ const getCachedCommunityPage = unstable_cache(
 export function getPublicCommunityPage(cursor: SnapFeedCursor | null): Promise<PublicSnapPage> {
   return getCachedCommunityPage(cursor?.permlink ?? '', cursor?.date ?? '');
 }
+
+/** How often one server instance walks a fresh first page for an explicit refresh. */
+export const FRESH_FIRST_PAGE_MIN_INTERVAL_MS = 5_000;
+let freshFirstPage: { at: number; page: Promise<PublicSnapPage> } | null = null;
+
+/**
+ * The first page walked now, past the 30 s cache, for a visitor who asked to
+ * refresh. Every request in the same few seconds shares one walk, so the
+ * route cannot be used to hammer the Hive node.
+ */
+export function getFreshPublicCommunityPage(now = Date.now()): Promise<PublicSnapPage> {
+  if (freshFirstPage && now - freshFirstPage.at < FRESH_FIRST_PAGE_MIN_INTERVAL_MS) return freshFirstPage.page;
+  const entry = { at: now, page: fetchPublicCommunityPage(null) };
+  freshFirstPage = entry;
+  // A failed walk is not shared: the next refresh tries again.
+  entry.page.catch(() => { if (freshFirstPage === entry) freshFirstPage = null; });
+  return entry.page;
+}
+
+/** Tests only. */
+export function resetFreshCommunityPageForTests(): void {
+  freshFirstPage = null;
+}

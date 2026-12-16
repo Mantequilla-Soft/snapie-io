@@ -27,6 +27,9 @@ export function discoveryPageUrl(endpoint: string, extraQuery: string | undefine
 
 async function requestPage(url: string): Promise<DiscoveryPage> {
   const res = await fetch(url, { cache: 'no-store' });
+  // An error must reach the caller's catch: read as an empty page, it would
+  // be cached and stamped fresh over the posts the tab already has.
+  if (!res.ok) throw new Error(`discovery feed ${res.status}`);
   const data = await res.json();
   return {
     items: Array.isArray(data.items) ? data.items : [],

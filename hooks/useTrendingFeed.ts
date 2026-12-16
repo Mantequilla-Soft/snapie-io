@@ -70,6 +70,10 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
     // the cache can be written without waiting for a render.
     const itemsRef = useRef<ExtendedComment[]>([]);
     const hasMoreRef = useRef(true);
+    // A "load more" that came in while a quiet refresh held the lock. Run
+    // once the refresh is done instead of being dropped.
+    const loadMoreQueuedRef = useRef(false);
+    const refreshingRef = useRef(false);
     const cacheKey = discoveryFeedKey(endpoint, extraQuery);
 
     const commit = useCallback((items: ExtendedComment[], more: boolean, key: string, fetchedAt?: number) => {
@@ -114,6 +118,8 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
     // first page goes on top; a failure leaves what is there.
     const refreshQuietly = useCallback(async (myGeneration: number) => {
         isFetchingRef.current = true;
+        refreshingRef.current = true;
+        loadMoreQueuedRef.current = false;
         try {
             const data = await fetchDiscoveryPage(endpoint, extraQuery, 0);
             if (generationRef.current !== myGeneration) return;
@@ -132,13 +138,22 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
         } catch {
             // Keep the cached posts.
         } finally {
-            if (generationRef.current === myGeneration) isFetchingRef.current = false;
+            if (generationRef.current === myGeneration) {
+                isFetchingRef.current = false;
+                refreshingRef.current = false;
+                if (loadMoreQueuedRef.current) {
+                    loadMoreQueuedRef.current = false;
+                    if (hasMoreRef.current) fetchPage(myGeneration, false);
+                }
+            }
         }
-    }, [endpoint, extraQuery, cacheKey, commit]);
+    }, [endpoint, extraQuery, cacheKey, commit, fetchPage]);
 
     useEffect(() => {
         const myGeneration = ++generationRef.current;
         isFetchingRef.current = false; // fresh generation always starts clean
+        refreshingRef.current = false;
+        loadMoreQueuedRef.current = false;
 
         // An inactive tab keeps its posts. Coming back shows them at once.
         if (!enabled) {
@@ -172,12 +187,18 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
 
     const loadNextPage = useCallback(() => {
         if (!enabled || isLoading || !hasMore) return;
+        if (refreshingRef.current) {
+            loadMoreQueuedRef.current = true;
+            return;
+        }
         fetchPage(generationRef.current, false);
     }, [enabled, isLoading, hasMore, fetchPage]);
 
     const refresh = useCallback(() => {
         const myGeneration = ++generationRef.current;
         isFetchingRef.current = false;
+        refreshingRef.current = false;
+        loadMoreQueuedRef.current = false;
         offsetRef.current = 0;
         seenPermlinksRef.current.clear();
         itemsRef.current = [];

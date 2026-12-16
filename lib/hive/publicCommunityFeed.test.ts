@@ -1,5 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fetchPublicCommunityPage, COMMUNITY_PAGE_MIN_SIZE } from './publicCommunityFeed';
+import {
+  fetchPublicCommunityPage,
+  COMMUNITY_PAGE_MIN_SIZE,
+  getFreshPublicCommunityPage,
+  resetFreshCommunityPageForTests,
+  FRESH_FIRST_PAGE_MIN_INTERVAL_MS,
+} from './publicCommunityFeed';
 
 const databaseCallMock = vi.fn();
 const getMutedListMock = vi.fn(async (..._args: unknown[]) => new Set<string>());
@@ -102,5 +108,37 @@ describe('fetchPublicCommunityPage', () => {
     expect(page.comments.length).toBeGreaterThanOrEqual(COMMUNITY_PAGE_MIN_SIZE);
     expect(round).toBe(2);
     expect(page.hasMore).toBe(true);
+  });
+});
+
+describe('getFreshPublicCommunityPage', () => {
+  function headCalls() {
+    return databaseCallMock.mock.calls.filter(call => call[0] === 'get_discussions_by_author_before_date').length;
+  }
+
+  beforeEach(() => {
+    resetFreshCommunityPageForTests();
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      if (method === 'get_discussions_by_author_before_date') {
+        return (args as unknown[])[1] === '' ? [container('c1', '2026-08-29T03:00:00')] : [];
+      }
+      return [reply('alice', 'r1')];
+    });
+  });
+
+  it('shares one walk between refreshes a few seconds apart, and walks again after', async () => {
+    const t0 = 1_000_000;
+    await getFreshPublicCommunityPage(t0);
+    await getFreshPublicCommunityPage(t0 + FRESH_FIRST_PAGE_MIN_INTERVAL_MS - 1);
+    expect(headCalls()).toBe(2); // one walk: the head call, then the empty call that ends it
+    await getFreshPublicCommunityPage(t0 + FRESH_FIRST_PAGE_MIN_INTERVAL_MS);
+    expect(headCalls()).toBe(4);
+  });
+
+  it('does not share a failed walk', async () => {
+    databaseCallMock.mockRejectedValueOnce(new Error('node down'));
+    await expect(getFreshPublicCommunityPage(1_000_000)).rejects.toThrow('node down');
+    const page = await getFreshPublicCommunityPage(1_000_001);
+    expect(page.comments.map(c => c.permlink)).toEqual(['r1']);
   });
 });
