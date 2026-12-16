@@ -4,6 +4,8 @@ import { renderHook, act, waitFor } from '@testing-library/react';
 import { useSnaps } from './useSnaps';
 import type { ExtendedComment } from './useComments';
 import type { PublicSnapPage } from '@/lib/hive/publicSnapPage';
+import { FEED_FRESH_MS, getFeedCache, resetFeedCacheForTests } from '@/lib/feed/feedCache';
+import { prefetchCommunityFeed, COMMUNITY_FEED_KEY } from '@/lib/feed/communityFeedClient';
 
 // Same isolation/mocking approach as useComments.test.tsx.
 
@@ -76,6 +78,7 @@ function reply(permlink: string, overrides: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  resetFeedCacheForTests();
   databaseCallMock.mockReset();
   getPostMock.mockReset();
   getMutedListMock.mockClear();
@@ -330,5 +333,355 @@ describe('useSnaps initial server page', () => {
     expect(method).toBe('get_discussions_by_author_before_date');
     expect(args[1]).toBe('c1');
     expect(args[2]).toBe('2026-08-29T00:00:00');
+  });
+});
+
+// Each tab keeps its posts. Leaving one and coming back shows the list at once
+// and refreshes its top in the background.
+describe('useSnaps keeps each tab\'s posts', () => {
+  const repliesByContainer: Record<string, ReturnType<typeof reply>[]> = {};
+  let head = 'c1';
+
+  function walkOnly() {
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      if (method === 'get_discussions_by_author_before_date') {
+        return (args as string[])[1] === '' ? [container(head)] : [];
+      }
+      if (method === 'get_content_replies') return repliesByContainer[(args as string[])[1]] ?? [];
+      return [];
+    });
+  }
+
+  beforeEach(() => {
+    head = 'c1';
+    for (const key of Object.keys(repliesByContainer)) delete repliesByContainer[key];
+    repliesByContainer.c1 = [reply('a'), reply('b')];
+    repliesByContainer.c2 = [reply('z'), reply('a')];
+    walkOnly();
+  });
+
+  it('shows the kept posts at once when returning to a tab, with no loading state', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink).sort()).toEqual(['a', 'b']));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      expect(result.current.comments).toEqual([]);
+
+      // Back inside the fresh window: the list is there on the same render
+      // pass, and nothing is fetched.
+      databaseCallMock.mockClear();
+      rerender({ filterType: 'all' });
+      expect(result.current.comments.map(c => c.permlink).sort()).toEqual(['a', 'b']);
+      expect(result.current.hasFetchedOnce).toBe(true);
+      expect(result.current.isLoading).toBe(false);
+      await act(async () => {});
+      expect(databaseCallMock).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('does not page on when a tab that had loaded more pages is restored', async () => {
+    repliesByContainer.c0 = Array.from({ length: 10 }, (_, i) => reply(`old${i}`));
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      const permlink = (args as string[])[1];
+      if (method === 'get_discussions_by_author_before_date') {
+        if (permlink === '') return [container('c1')];
+        return permlink === 'c1' ? [container('c0')] : [];
+      }
+      return repliesByContainer[permlink] ?? [];
+    });
+    const { result, rerender } = renderHook(
+      ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+      { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(12));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    expect(result.current.hasMore).toBe(true);
+    await act(async () => { result.current.loadNextPage(); });
+    await waitFor(() => expect(result.current.currentPage).toBe(2));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    rerender({ filterType: 'patrons' });
+    await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+    databaseCallMock.mockClear();
+    rerender({ filterType: 'all' });
+    await act(async () => {});
+
+    expect(result.current.comments).toHaveLength(12);
+    expect(databaseCallMock).not.toHaveBeenCalled();
+  });
+
+  it('refreshes a stale tab in the background and puts new posts on top', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments).toHaveLength(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      head = 'c2';
+      rerender({ filterType: 'all' });
+
+      // Kept posts first, before any request has come back.
+      expect(result.current.comments.map(c => c.permlink).sort()).toEqual(['a', 'b']);
+      expect(result.current.hasFetchedOnce).toBe(true);
+
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toContain('z'));
+      expect(result.current.comments.map(c => c.permlink).sort()).toEqual(['a', 'b', 'z']);
+      // The refresh began at the newest container, not at the paging cursor.
+      const firstContainerCall = databaseCallMock.mock.calls.find(call => call[0] === 'get_discussions_by_author_before_date');
+      expect(firstContainerCall?.[1][1]).toBe('');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts the tab over when more was posted while away than one page holds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments).toHaveLength(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+
+      // A full page of new posts in cN, and c1 (the kept posts) behind it.
+      repliesByContainer.cN = Array.from({ length: 10 }, (_, i) => reply(`new${i}`));
+      databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+        const permlink = (args as string[])[1];
+        if (method === 'get_discussions_by_author_before_date') {
+          if (permlink === '') return [container('cN')];
+          return permlink === 'cN' ? [container('c1')] : [];
+        }
+        return repliesByContainer[permlink] ?? [];
+      });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      rerender({ filterType: 'all' });
+
+      // The head page does not meet the kept posts, so it replaces them
+      // instead of sitting on top of a hole.
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toContain('new0'));
+      expect(result.current.comments).toHaveLength(10);
+      expect(result.current.hasMore).toBe(true);
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      // Paging goes on from the head page, so the older posts come back next.
+      await act(async () => { result.current.loadNextPage(); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(expect.arrayContaining(['a', 'b'])));
+      expect(result.current.comments).toHaveLength(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a running "load more" land when the effect re-runs for the same tab', async () => {
+    repliesByContainer.c1 = Array.from({ length: 10 }, (_, i) => reply(`top${i}`));
+    repliesByContainer.c0 = [reply('old0'), reply('old1')];
+    let releaseC0: () => void = () => {};
+    const c0Gate = new Promise<void>((resolve) => { releaseC0 = resolve; });
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      const permlink = (args as string[])[1];
+      if (method === 'get_discussions_by_author_before_date') {
+        if (permlink === '') return [container('c1')];
+        return permlink === 'c1' ? [container('c0')] : [];
+      }
+      if (permlink === 'c0') await c0Gate;
+      return repliesByContainer[permlink] ?? [];
+    });
+    const { result, rerender } = renderHook(
+      ({ skip }: { skip: boolean }) => useSnaps({ filterType: 'all', skip }),
+      { initialProps: { skip: false } },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(10));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => { result.current.loadNextPage(); });
+    await waitFor(() => expect(databaseCallMock).toHaveBeenCalledWith('get_content_replies', ['peak.snaps', 'c0']));
+
+    // Another source covers the tab for a moment, then hands it back.
+    rerender({ skip: true });
+    rerender({ skip: false });
+
+    await act(async () => { releaseC0(); });
+    await waitFor(() => expect(result.current.comments).toHaveLength(12));
+    expect(result.current.isLoading).toBe(false);
+  });
+
+  it('a restored tab keeps its own age, so it still refreshes on a later return', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const t0 = Date.now();
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments).toHaveLength(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      vi.setSystemTime(t0 + 10_000);
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      vi.setSystemTime(t0 + 14_000);
+      rerender({ filterType: 'all' }); // fresh: restored, no fetch
+      vi.setSystemTime(t0 + 16_000);
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      databaseCallMock.mockClear();
+      vi.setSystemTime(t0 + 17_000);
+      rerender({ filterType: 'all' }); // 17 s after its own fetch: stale
+      await waitFor(() => expect(databaseCallMock).toHaveBeenCalledWith('get_discussions_by_author_before_date', expect.anything()));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('a tab never opened still loads from scratch', async () => {
+    const { result, rerender } = renderHook(
+      ({ filterType }: { filterType: 'all' | 'following' }) => useSnaps({ filterType, username: 'viewer' }),
+      { initialProps: { filterType: 'all' as 'all' | 'following' } },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    rerender({ filterType: 'following' });
+    expect(result.current.comments).toEqual([]);
+    expect(result.current.hasFetchedOnce).toBe(false);
+  });
+
+  it('keeps its posts while another source covers the tab (skip)', async () => {
+    const { result, rerender } = renderHook(
+      ({ skip }: { skip: boolean }) => useSnaps({ filterType: 'all', skip }),
+      { initialProps: { skip: false } },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    rerender({ skip: true });
+    expect(result.current.comments).toHaveLength(2);
+  });
+});
+
+describe('useSnaps For You through the public route', () => {
+  const page: PublicSnapPage = {
+    comments: [reply('r1'), reply('r2')] as unknown as ExtendedComment[],
+    hasMore: true,
+    cursor: { permlink: 'container-9', date: '2026-08-29T00:00:00' },
+  };
+
+  function routeResponse(body: PublicSnapPage) {
+    return { ok: true, status: 200, json: async () => body } as Response;
+  }
+
+  it('loads the guest For You page in one request and never walks Hive from the browser', async () => {
+    global.fetch = vi.fn(async () => routeResponse(page));
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['r1', 'r2']));
+    expect((global.fetch as any).mock.calls).toEqual([['/api/feed/community']]);
+    expect(databaseCallMock).not.toHaveBeenCalled();
+    expect(result.current.hasMore).toBe(true);
+  });
+
+  it('pages on from the route cursor', async () => {
+    global.fetch = vi.fn(async (url: any) => routeResponse(
+      String(url).includes('permlink=container-9')
+        ? { comments: [reply('r3')] as unknown as ExtendedComment[], hasMore: false, cursor: { permlink: 'container-10', date: '2026-08-28T00:00:00' } }
+        : page,
+    ));
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    await act(async () => { result.current.loadNextPage(); });
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['r1', 'r2', 'r3']));
+    const second = String((global.fetch as any).mock.calls[1][0]);
+    expect(second).toContain('permlink=container-9');
+    expect(second).toContain('date=2026-08-29T00%3A00%3A00');
+    expect(result.current.hasMore).toBe(false);
+  });
+
+  it('falls back to the browser walk when the route fails', async () => {
+    global.fetch = vi.fn(async () => ({ ok: false, status: 502, json: async () => ({}) }) as Response);
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      if (method === 'get_discussions_by_author_before_date') return (args as string[])[1] === '' ? [container('c1')] : [];
+      if (method === 'get_content_replies') return [reply('w1')];
+      return [];
+    });
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['w1']));
+  });
+
+  it('uses the browser walk when the viewer has muted tags', async () => {
+    // The route page carries tags only and no app, so it cannot honor every muted-tag rule.
+    vi.resetModules();
+    vi.doMock('@/hooks/useContentFilter', async () => {
+      const { compileFilter } = await import('@snapie/content-filter');
+      return { useContentFilter: () => ({ filter: compileFilter([{ kind: 'tag' as const, tag: 'nsfw' }]), key: 'nsfw' }) };
+    });
+    const { useSnaps: useSnapsMuted } = await import('./useSnaps');
+    global.fetch = vi.fn(async () => routeResponse(page));
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      if (method === 'get_discussions_by_author_before_date') return (args as string[])[1] === '' ? [container('c1')] : [];
+      if (method === 'get_content_replies') return [reply('w1')];
+      return [];
+    });
+    const { result } = renderHook(() => useSnapsMuted({ filterType: 'community' }));
+    await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['w1']));
+    expect(global.fetch).not.toHaveBeenCalled();
+    vi.doUnmock('@/hooks/useContentFilter');
+  });
+
+  it('a prefetched page is on screen at once and costs no second request', async () => {
+    global.fetch = vi.fn(async () => routeResponse(page));
+    await prefetchCommunityFeed();
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+    expect(getFeedCache(COMMUNITY_FEED_KEY)?.items).toHaveLength(2);
+
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+    // Painted from the effect pass itself: no empty list, no loading state.
+    expect(result.current.comments.map(c => c.permlink)).toEqual(['r1', 'r2']);
+    expect(result.current.hasFetchedOnce).toBe(true);
+    expect(result.current.isLoading).toBe(false);
+    await act(async () => {});
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+    // Paging resumes from the prefetched page's cursor.
+    global.fetch = vi.fn(async () => routeResponse({ comments: [reply('r3')] as unknown as ExtendedComment[], hasMore: false, cursor: null }));
+    await act(async () => { result.current.loadNextPage(); });
+    expect(String((global.fetch as any).mock.calls[0][0])).toContain('permlink=container-9');
+  });
+
+  it('joins a prefetch that is still running', async () => {
+    let release: (res: Response) => void = () => undefined;
+    global.fetch = vi.fn(() => new Promise<Response>((resolve) => { release = resolve; }));
+    const pending = prefetchCommunityFeed();
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+    await act(async () => {});
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+    await act(async () => { release(routeResponse(page)); await pending; });
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    expect((global.fetch as any).mock.calls).toHaveLength(1);
+  });
+
+  it('an explicit refresh skips the fresh-page reuse', async () => {
+    global.fetch = vi.fn(async () => routeResponse(page));
+    const { result } = renderHook(() => useSnaps({ filterType: 'community' }));
+    await waitFor(() => expect(result.current.comments).toHaveLength(2));
+    await act(async () => { result.current.refresh(); });
+    await waitFor(() => expect((global.fetch as any).mock.calls).toHaveLength(2));
+    // Past the route's and the CDN's caches too, not only the browser's.
+    expect((global.fetch as any).mock.calls[1]).toEqual(['/api/feed/community?fresh=1', { cache: 'no-store' }]);
   });
 });
