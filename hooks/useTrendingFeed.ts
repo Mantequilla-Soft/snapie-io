@@ -118,7 +118,14 @@ export function useTrendingFeed({ enabled, endpoint = DEFAULT_ENDPOINT, extraQue
             const data = await fetchDiscoveryPage(endpoint, extraQuery, 0);
             if (generationRef.current !== myGeneration) return;
             const previous = itemsRef.current;
-            const merged = mergeFreshFirstPage(previous, data.items);
+            const { items: merged, replaced } = mergeFreshFirstPage(previous, data.items);
+            if (replaced) {
+                // The new page does not meet the old list: start paging over from it.
+                seenPermlinksRef.current = new Set(merged.map(item => item.permlink));
+                offsetRef.current = data.items.length;
+                commit(merged, data.hasMore, cacheKey, Date.now());
+                return;
+            }
             merged.forEach(item => seenPermlinksRef.current.add(item.permlink));
             offsetRef.current = Math.max(offsetRef.current, data.items.length);
             commit(merged, previous.length > data.items.length ? hasMoreRef.current : data.hasMore, cacheKey, Date.now());

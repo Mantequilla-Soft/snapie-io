@@ -68,11 +68,22 @@ export function isFeedLoading(key: string): boolean {
 /**
  * A freshly fetched first page goes on top of what the visitor already has.
  * Posts they scrolled to stay, so the list does not shrink and jump.
+ *
+ * Only when the two meet. If no post of the fresh page is in the old list,
+ * whatever sits between them is unknown, and putting one on top of the other
+ * would hide those posts for good (paging resumes after the old list). The
+ * fresh page then replaces the list: `replaced` tells the caller to restart
+ * its paging from that page. An empty fresh page changes nothing.
  */
-export function mergeFreshFirstPage<T extends { permlink: string }>(previous: T[], fresh: T[]): T[] {
-  if (previous.length === 0) return fresh;
+export function mergeFreshFirstPage<T extends { permlink: string }>(
+  previous: T[],
+  fresh: T[],
+): { items: T[]; replaced: boolean } {
+  if (previous.length === 0) return { items: fresh, replaced: true };
+  if (fresh.length === 0) return { items: previous, replaced: false };
   const freshKeys = new Set(fresh.map((item) => item.permlink));
-  return [...fresh, ...previous.filter((item) => !freshKeys.has(item.permlink))];
+  if (!previous.some((item) => freshKeys.has(item.permlink))) return { items: fresh, replaced: true };
+  return { items: [...fresh, ...previous.filter((item) => !freshKeys.has(item.permlink))], replaced: false };
 }
 
 /** Tests only. */

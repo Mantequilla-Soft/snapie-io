@@ -449,6 +449,80 @@ describe('useSnaps keeps each tab\'s posts', () => {
     }
   });
 
+  it('starts the tab over when more was posted while away than one page holds', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments).toHaveLength(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+
+      // A full page of new posts in cN, and c1 (the kept posts) behind it.
+      repliesByContainer.cN = Array.from({ length: 10 }, (_, i) => reply(`new${i}`));
+      databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+        const permlink = (args as string[])[1];
+        if (method === 'get_discussions_by_author_before_date') {
+          if (permlink === '') return [container('cN')];
+          return permlink === 'cN' ? [container('c1')] : [];
+        }
+        return repliesByContainer[permlink] ?? [];
+      });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      rerender({ filterType: 'all' });
+
+      // The head page does not meet the kept posts, so it replaces them
+      // instead of sitting on top of a hole.
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toContain('new0'));
+      expect(result.current.comments).toHaveLength(10);
+      expect(result.current.hasMore).toBe(true);
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      // Paging goes on from the head page, so the older posts come back next.
+      await act(async () => { result.current.loadNextPage(); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(expect.arrayContaining(['a', 'b'])));
+      expect(result.current.comments).toHaveLength(12);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('lets a running "load more" land when the effect re-runs for the same tab', async () => {
+    repliesByContainer.c1 = Array.from({ length: 10 }, (_, i) => reply(`top${i}`));
+    repliesByContainer.c0 = [reply('old0'), reply('old1')];
+    let releaseC0: () => void = () => {};
+    const c0Gate = new Promise<void>((resolve) => { releaseC0 = resolve; });
+    databaseCallMock.mockImplementation(async (method: string, args: unknown[]) => {
+      const permlink = (args as string[])[1];
+      if (method === 'get_discussions_by_author_before_date') {
+        if (permlink === '') return [container('c1')];
+        return permlink === 'c1' ? [container('c0')] : [];
+      }
+      if (permlink === 'c0') await c0Gate;
+      return repliesByContainer[permlink] ?? [];
+    });
+    const { result, rerender } = renderHook(
+      ({ skip }: { skip: boolean }) => useSnaps({ filterType: 'all', skip }),
+      { initialProps: { skip: false } },
+    );
+    await waitFor(() => expect(result.current.comments).toHaveLength(10));
+    await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+    await act(async () => { result.current.loadNextPage(); });
+    await waitFor(() => expect(databaseCallMock).toHaveBeenCalledWith('get_content_replies', ['peak.snaps', 'c0']));
+
+    // Another source covers the tab for a moment, then hands it back.
+    rerender({ skip: true });
+    rerender({ skip: false });
+
+    await act(async () => { releaseC0(); });
+    await waitFor(() => expect(result.current.comments).toHaveLength(12));
+    expect(result.current.isLoading).toBe(false);
+  });
+
   it('a tab never opened still loads from scratch', async () => {
     const { result, rerender } = renderHook(
       ({ filterType }: { filterType: 'all' | 'following' }) => useSnaps({ filterType, username: 'viewer' }),

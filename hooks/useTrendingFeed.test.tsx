@@ -258,6 +258,32 @@ describe('useTrendingFeed keeps its data', () => {
     }
   });
 
+  it('replaces the list when the refreshed first page does not meet it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { result, rerender } = renderHook(({ enabled }) => useTrendingFeed({ enabled }), { initialProps: { enabled: true } });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      rerender({ enabled: false });
+      vi.setSystemTime(Date.now() + FEED_FRESH_MS + 1000);
+      global.fetch = vi.fn(async () => pageResponse(['n1', 'n2'], true));
+
+      rerender({ enabled: true });
+
+      // Nothing in common: the old posts go, rather than sitting below a
+      // hole that paging (which resumes after them) would never fill.
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['n1', 'n2']));
+      expect(result.current.hasMore).toBe(true);
+
+      // Paging restarts right after the new page.
+      global.fetch = vi.fn(async () => pageResponse(['n3']));
+      await act(async () => { result.current.loadNextPage(); });
+      await waitFor(() => expect(result.current.comments.map(c => c.permlink)).toEqual(['n1', 'n2', 'n3']));
+      expect(String((global.fetch as any).mock.calls[0][0])).toContain('offset=2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('keeps the posts when the background refresh fails', async () => {
     vi.useFakeTimers({ toFake: ['Date'] });
     try {

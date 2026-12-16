@@ -202,7 +202,7 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
   async function getMoreSnaps(
     isCancelled: () => boolean,
     { fromHead = false }: { fromHead?: boolean } = {},
-  ): Promise<{ comments: ExtendedComment[]; hasMoreData: boolean }> {
+  ): Promise<{ comments: ExtendedComment[]; hasMoreData: boolean; cursor: lastContainerInfo | null }> {
     // The public For You page (no muted tags) is walked on the server in one
     // request a CDN can keep, and can be prefetched. Personal mutes are
     // applied below the hook (visibleComments). If the route fails, the
@@ -213,16 +213,16 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
         const cursor = fromHead ? null : lastContainerRef.current;
         const force = forceFreshRef.current;
         const page = await fetchCommunityPage(cursor, { force });
-        if (isCancelled()) return { comments: [], hasMoreData: true };
+        if (isCancelled()) return { comments: [], hasMoreData: true, cursor: null };
         forceFreshRef.current = false;
         if (!fromHead) lastContainerRef.current = page.cursor;
         const visible = page.comments
           .filter(c => !mutedDuringFetchRef.current.has(c.author.toLowerCase()))
           .filter(c => !contentFilterStore.getState().filter(c));
         visible.forEach(c => fetchedPermlinksRef.current.add(c.permlink));
-        return { comments: visible, hasMoreData: page.hasMore };
+        return { comments: visible, hasMoreData: page.hasMore, cursor: page.cursor };
       } catch {
-        if (isCancelled()) return { comments: [], hasMoreData: true };
+        if (isCancelled()) return { comments: [], hasMoreData: true, cursor: null };
         // Fall through to the walk below.
       }
     }
@@ -308,7 +308,7 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
       lastContainerRef.current = { permlink, date };
     }
 
-    return { comments: allFilteredComments, hasMoreData };
+    return { comments: allFilteredComments, hasMoreData, cursor: permlink ? { permlink, date } : start };
   }
 
   // A For You page the prefetch already brought in, for a tab this hook has
@@ -361,6 +361,12 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
       }
     }
     stateKeyRef.current = feedKey;
+
+    // Same tab, and a fetch for it is still running (a first load or a
+    // "load more"): the effect re-ran for skip or initialPage only. Let that
+    // fetch land; restoring or refreshing here would mark it stale and drop
+    // the page it is bringing in.
+    if (previousKey === feedKey && isFetchingRef.current) return;
 
     // The tab's own list: the one on screen when the key did not change
     // (this effect re-ran for another reason), or the saved one.
@@ -470,7 +476,7 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
       setIsLoading(true);
       const isStale = () => fetchGenerationRef.current !== myGeneration;
       try {
-        const { comments: newSnaps, hasMoreData } = await getMoreSnaps(isStale, { fromHead: refreshing });
+        const { comments: newSnaps, hasMoreData, cursor: headCursor } = await getMoreSnaps(isStale, { fromHead: refreshing });
         // A newer generation only exists if some other instance got past the
         // lock above — which only happens after a real filter/page switch
         // force-clears isFetchingRef. That instance's results are the ones
@@ -479,6 +485,21 @@ export const useSnaps = ({ filterType = 'community', username, skip = false, ini
         lastFetchedAtRef.current = Date.now();
 
         if (refreshing) {
+          // The head page has to meet the kept list. If none of its posts
+          // are already on screen (and the walk did not reach the end),
+          // more was posted while the visitor was away than one page holds.
+          // Putting it on top would leave a hole between it and the kept
+          // posts that paging never fills (the cursor is at the kept tail),
+          // so start the tab over from the head page instead.
+          const kept = new Set(liveRef.current.comments.map((post) => post.permlink));
+          const meetsKept = !hasMoreData || newSnaps.some((snap) => kept.has(snap.permlink));
+          if (!meetsKept) {
+            lastContainerRef.current = headCursor;
+            fetchedPermlinksRef.current = new Set(newSnaps.map((snap) => snap.permlink));
+            setHasMore(hasMoreData);
+            setComments(newSnaps.filter((snap) => !mutedDuringFetchRef.current.has(snap.author.toLowerCase())));
+            return;
+          }
           setComments((prevPosts) => {
             const blocked = mutedDuringFetchRef.current;
             const have = new Set(prevPosts.map((post) => post.permlink));

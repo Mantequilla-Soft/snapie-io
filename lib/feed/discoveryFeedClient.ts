@@ -52,11 +52,11 @@ export function prefetchDiscoveryFeed(endpoint: string, extraQuery?: string): Pr
   return fetchDiscoveryPage(endpoint, extraQuery, 0).then(
     (page) => {
       const previous = getFeedCache<ExtendedComment>(key);
-      const items = mergeFreshFirstPage(previous?.items ?? [], page.items);
+      const { items, replaced } = mergeFreshFirstPage(previous?.items ?? [], page.items);
       setFeedCache(key, {
         items,
-        hasMore: previous && previous.items.length > page.items.length ? previous.hasMore : page.hasMore,
-        offset: Math.max(previous?.offset ?? 0, page.items.length),
+        hasMore: !replaced && previous && previous.items.length > page.items.length ? previous.hasMore : page.hasMore,
+        offset: replaced ? page.items.length : Math.max(previous?.offset ?? 0, page.items.length),
         cursor: null,
         fetchedAt: Date.now(),
       });

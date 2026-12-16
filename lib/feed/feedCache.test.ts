@@ -62,7 +62,23 @@ describe('feedCache', () => {
       [{ permlink: 'a' }, { permlink: 'b' }, { permlink: 'c' }],
       [{ permlink: 'n' }, { permlink: 'b' }],
     );
-    expect(merged.map(i => i.permlink)).toEqual(['n', 'b', 'a', 'c']);
-    expect(mergeFreshFirstPage([], [{ permlink: 'x' }]).map(i => i.permlink)).toEqual(['x']);
+    expect(merged.replaced).toBe(false);
+    expect(merged.items.map(i => i.permlink)).toEqual(['n', 'b', 'a', 'c']);
+    expect(mergeFreshFirstPage([], [{ permlink: 'x' }]).items.map(i => i.permlink)).toEqual(['x']);
+  });
+
+  it('replaces the list when the fresh page does not meet it, so no posts are hidden between them', () => {
+    const merged = mergeFreshFirstPage(
+      [{ permlink: 'a' }, { permlink: 'b' }],
+      [{ permlink: 'n1' }, { permlink: 'n2' }],
+    );
+    expect(merged.replaced).toBe(true);
+    expect(merged.items.map(i => i.permlink)).toEqual(['n1', 'n2']);
+  });
+
+  it('keeps the list when the fresh page is empty', () => {
+    const merged = mergeFreshFirstPage([{ permlink: 'a' }], []);
+    expect(merged.replaced).toBe(false);
+    expect(merged.items.map(i => i.permlink)).toEqual(['a']);
   });
 });
