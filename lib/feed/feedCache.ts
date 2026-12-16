@@ -75,15 +75,20 @@ export function isFeedLoading(key: string): boolean {
  * fresh page then replaces the list: `replaced` tells the caller to restart
  * its paging from that page. An empty fresh page changes nothing.
  */
-export function mergeFreshFirstPage<T extends { permlink: string }>(
+export function mergeFreshFirstPage<T extends { author: string; permlink: string }>(
   previous: T[],
   fresh: T[],
 ): { items: T[]; replaced: boolean } {
   if (previous.length === 0) return { items: fresh, replaced: true };
   if (fresh.length === 0) return { items: previous, replaced: false };
-  const freshKeys = new Set(fresh.map((item) => item.permlink));
-  if (!previous.some((item) => freshKeys.has(item.permlink))) return { items: fresh, replaced: true };
-  return { items: [...fresh, ...previous.filter((item) => !freshKeys.has(item.permlink))], replaced: false };
+  const freshKeys = new Set(fresh.map(postKey));
+  if (!previous.some((item) => freshKeys.has(postKey(item)))) return { items: fresh, replaced: true };
+  return { items: [...fresh, ...previous.filter((item) => !freshKeys.has(postKey(item)))], replaced: false };
+}
+
+/** A post's identity. A permlink is unique per author only. */
+export function postKey(item: { author: string; permlink: string }): string {
+  return `${item.author}/${item.permlink}`;
 }
 
 /** Tests only. */

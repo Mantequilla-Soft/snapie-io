@@ -29,6 +29,12 @@ async function requestPage(cursor: SnapFeedCursor | null, fresh = false): Promis
   return data as PublicSnapPage;
 }
 
+// Order in which first-page requests started. Only a request newer than the
+// last one that wrote may write: a slow ordinary request that ends after a
+// forced refresh must not put its older page back, stamped fresh.
+let firstPageStarted = 0;
+let firstPageWritten = 0;
+
 /**
  * One page from the server. The first page is shared with any prefetch in
  * flight, and a first page under FEED_FRESH_MS old is reused. `force` skips
@@ -43,7 +49,10 @@ export function fetchCommunityPage(cursor: SnapFeedCursor | null, options: { for
   }
   const fresh = Boolean(options.force);
   return loadOnce(fresh ? `${COMMUNITY_FEED_KEY}#fresh` : COMMUNITY_FEED_KEY, async () => {
+    const order = ++firstPageStarted;
     const page = await requestPage(null, fresh);
+    if (order < firstPageWritten) return page;
+    firstPageWritten = order;
     setFeedCache<ExtendedComment>(COMMUNITY_FEED_KEY, {
       items: page.comments,
       hasMore: page.hasMore,

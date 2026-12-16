@@ -523,6 +523,37 @@ describe('useSnaps keeps each tab\'s posts', () => {
     expect(result.current.isLoading).toBe(false);
   });
 
+  it('a restored tab keeps its own age, so it still refreshes on a later return', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const t0 = Date.now();
+      const { result, rerender } = renderHook(
+        ({ filterType }: { filterType: 'all' | 'patrons' }) => useSnaps({ filterType }),
+        { initialProps: { filterType: 'all' as 'all' | 'patrons' } },
+      );
+      await waitFor(() => expect(result.current.comments).toHaveLength(2));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      vi.setSystemTime(t0 + 10_000);
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.hasFetchedOnce).toBe(true));
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      vi.setSystemTime(t0 + 14_000);
+      rerender({ filterType: 'all' }); // fresh: restored, no fetch
+      vi.setSystemTime(t0 + 16_000);
+      rerender({ filterType: 'patrons' });
+      await waitFor(() => expect(result.current.isLoading).toBe(false));
+
+      databaseCallMock.mockClear();
+      vi.setSystemTime(t0 + 17_000);
+      rerender({ filterType: 'all' }); // 17 s after its own fetch: stale
+      await waitFor(() => expect(databaseCallMock).toHaveBeenCalledWith('get_discussions_by_author_before_date', expect.anything()));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('a tab never opened still loads from scratch', async () => {
     const { result, rerender } = renderHook(
       ({ filterType }: { filterType: 'all' | 'following' }) => useSnaps({ filterType, username: 'viewer' }),
