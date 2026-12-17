@@ -9,7 +9,7 @@ import ImageUploader from './ImageUploader';
 import AudioRecorder from './AudioRecorder';
 import { IGif } from '@giphy/js-types';
 import { CloseIcon } from '@chakra-ui/icons';
-import { FaImage, FaVideo, FaMicrophone, FaSmile } from 'react-icons/fa';
+import { FaImage, FaVideo, FaMicrophone, FaSmile, FaRegClock } from 'react-icons/fa';
 import { MdGif } from 'react-icons/md';
 import { ALL_COMMON_EMOJIS, insertEmoji, getSelectionFromTextarea } from '@snapie/composer';
 import { Comment } from '@hiveio/dhive';
@@ -18,6 +18,8 @@ import { useUserSettings } from '@/hooks/useUserSettings';
 import { aggregateBeneficiaries, type Beneficiary } from '@/lib/utils/aggregateBeneficiaries';
 import { snapOpenAttributeKey } from '@/lib/utils/openAttribute';
 import MemePickerModal from './MemePickerModal';
+import ScheduleModal from '@/components/shared/ScheduleModal';
+import type { HiveOp } from '@/lib/scheduledPosts/validate';
 import ProxiedImage from '@/components/shared/ProxiedImage';
 
 // SDK imports
@@ -62,6 +64,9 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
     const [uploadingImages, setUploadingImages] = useState<UploadingImage[]>([]);
     const [selectedGif, setSelectedGif] = useState<IGif | null>(null);
     const [selectedVideo, setSelectedVideo] = useState<File | null>(null);
+    const [isScheduleOpen, setScheduleOpen] = useState(false);
+    // Scheduling is for new top-level snaps only, not replies.
+    const canSchedule = pp === 'snaps';
     const [videoUploadProgress, setVideoUploadProgress] = useState<number>(0);
     // Distinct from the byte-transfer percentage above — 'processing' covers
     // the window after TUS finishes sending bytes but before 3Speak confirms
@@ -433,66 +438,109 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
         });
     }
 
-    async function handleComment() {
+    /** Builds the snap's operations from the composer's contents. Shared by
+     *  posting now and scheduling, so a scheduled snap is byte-for-byte the
+     *  snap that would have been posted. Returns null (after telling the user)
+     *  when there is nothing to post yet. */
+    async function buildSnapOperations() {
         if (!user) {
             alert('You must be logged in to post.');
-            return;
+            return null;
         }
         // Covers Ctrl+Enter too, which skips the disabled button.
-        if (whisperBusy) return;
-        
-        let bodyText = postBodyRef.current?.value || '';
+        if (whisperBusy) return null;
+
+        const bodyText = postBodyRef.current?.value || '';
 
         if (!bodyText.trim() && uploadingImages.length === 0 && !selectedGif && !selectedVideo && !audioEmbedUrl) {
             alert('Please enter some text, upload an image, select a gif, upload a video, or record audio before posting.');
-            return;
+            return null;
+        }
+        if (selectedVideo && !videoEmbedUrl) {
+            alert('Wait for the video to finish uploading.');
+            return null;
         }
 
+        // Images are already uploaded - just collect the URLs
+        const imageUrls = uploadingImages
+            .filter(img => img.uploadedUrl !== null)
+            .map(img => img.uploadedUrl as string);
+
+        // Resolve parent permlink for snaps
+        let parentPermlink = pp;
+        const isNewSnap = pp === "snaps";
+        if (isNewSnap) {
+            parentPermlink = (await getLastSnapsContainer()).permlink;
+        }
+
+        // Meme and video are mutually exclusive — use video composer (10% snapie
+        // beneficiary) only when no meme is present; meme posts use the base
+        // composer with DecentMemes beneficiaries merged in instead.
+        const composer = videoEmbedUrl ? snapieVideoComposer : snapieComposer;
+
+        // This composer is shared by every comment-composing surface
+        // (snap replies, blog post comments, Shorts comments) — isNewSnap
+        // is the same signal already used a few lines down to decide
+        // snap vs. comment for points awarding.
+        const openAttributeKey = snapOpenAttributeKey(isNewSnap);
+
+        // Build operations using SDK
+        const result = composer.build({
+            author: user,
+            body: bodyText,
+            parentAuthor: pa,
+            parentPermlink,
+            images: imageUrls,
+            gifUrl: selectedGif?.images.downsized_medium.url,
+            videoEmbedUrl: videoEmbedUrl || undefined,
+            audioEmbedUrl: audioEmbedUrl || undefined,
+            percentHbd,
+            ...(memeBeneficiaries.length > 0 && { beneficiaries: memeBeneficiaries }),
+            metadata: {
+                [openAttributeKey]: {},
+                ...(memeTemplateIds.length > 0 && {
+                    decentmemes: { v: 2, templateIds: memeTemplateIds, frontend: 'snapie' },
+                }),
+            },
+        });
+
+        return result;
+    }
+
+    /** Clears the composer after a snap is posted or scheduled. */
+    function resetComposer() {
+        // Cleanup preview URLs
+        uploadingImages.forEach(img => {
+            if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
+        });
+        
+        // Reset form
+        postBodyRef.current!.value = '';
+        // See the resnap handler above — direct .value writes need a
+        // manual input event for the highlight overlay to notice.
+        postBodyRef.current!.dispatchEvent(new Event('input', { bubbles: true }));
+        setUploadingImages([]);
+        setSelectedGif(null);
+        setSelectedVideo(null);
+        setVideoEmbedUrl(null);
+        setVideoUploadProgress(0);
+        setVideoUploadStatus(null);
+        setThumbnailProcessing(false);
+        setAudioEmbedUrl(null);
+        setMemeBeneficiaries([]);
+        setMemeTemplateIds([]);
+    }
+
+    async function handleComment() {
+        if (!user || whisperBusy) {
+            if (!user) alert('You must be logged in to post.');
+            return;
+        }
         setIsLoading(true);
 
         try {
-            // Images are already uploaded - just collect the URLs
-            const imageUrls = uploadingImages
-                .filter(img => img.uploadedUrl !== null)
-                .map(img => img.uploadedUrl as string);
-
-            // Resolve parent permlink for snaps
-            let parentPermlink = pp;
-            const isNewSnap = pp === "snaps";
-            if (isNewSnap) {
-                parentPermlink = (await getLastSnapsContainer()).permlink;
-            }
-
-            // Meme and video are mutually exclusive — use video composer (10% snapie
-            // beneficiary) only when no meme is present; meme posts use the base
-            // composer with DecentMemes beneficiaries merged in instead.
-            const composer = videoEmbedUrl ? snapieVideoComposer : snapieComposer;
-
-            // This composer is shared by every comment-composing surface
-            // (snap replies, blog post comments, Shorts comments) — isNewSnap
-            // is the same signal already used a few lines down to decide
-            // snap vs. comment for points awarding.
-            const openAttributeKey = snapOpenAttributeKey(isNewSnap);
-
-            // Build operations using SDK
-            const result = composer.build({
-                author: user,
-                body: bodyText,
-                parentAuthor: pa,
-                parentPermlink,
-                images: imageUrls,
-                gifUrl: selectedGif?.images.downsized_medium.url,
-                videoEmbedUrl: videoEmbedUrl || undefined,
-                audioEmbedUrl: audioEmbedUrl || undefined,
-                percentHbd,
-                ...(memeBeneficiaries.length > 0 && { beneficiaries: memeBeneficiaries }),
-                metadata: {
-                    [openAttributeKey]: {},
-                    ...(memeTemplateIds.length > 0 && {
-                        decentmemes: { v: 2, templateIds: memeTemplateIds, frontend: 'snapie' },
-                    }),
-                },
-            });
+            const result = await buildSnapOperations();
+            if (!result) return;
 
             // Broadcast with Keychain
             const commentResponse = await signAndBroadcastWithKeychain(
@@ -506,26 +554,7 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                 // earns 'snap'; anything else here is a reply, i.e. a 'comment'.
                 awardPoints(pp === 'snaps' ? 'snap' : 'comment', user, user, result.permlink);
 
-                // Cleanup preview URLs
-                uploadingImages.forEach(img => {
-                    if (img.previewUrl) URL.revokeObjectURL(img.previewUrl);
-                });
-                
-                // Reset form
-                postBodyRef.current!.value = '';
-                // See the resnap handler above — direct .value writes need a
-                // manual input event for the highlight overlay to notice.
-                postBodyRef.current!.dispatchEvent(new Event('input', { bubbles: true }));
-                setUploadingImages([]);
-                setSelectedGif(null);
-                setSelectedVideo(null);
-                setVideoEmbedUrl(null);
-                setVideoUploadProgress(0);
-                setVideoUploadStatus(null);
-                setThumbnailProcessing(false);
-                setAudioEmbedUrl(null);
-                setMemeBeneficiaries([]);
-                setMemeTemplateIds([]);
+                resetComposer();
 
                 const newComment: Partial<Comment> = {
                     author: user,
@@ -673,6 +702,18 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                     >
                         {isMemeUploading ? <Spinner size="xs" /> : <span className="feed-meme-mark">MEME</span>}
                     </button>
+                    {canSchedule && (
+                        <button
+                            type="button"
+                            className="feed-tool-btn"
+                            onClick={() => setScheduleOpen(true)}
+                            disabled={isDisabled || whisperBusy || Boolean(selectedVideo && !videoEmbedUrl)}
+                            aria-label="Schedule snap"
+                            title="Schedule this snap for later"
+                        >
+                            <FaRegClock size={19} />
+                        </button>
+                    )}
                 </div>
                 <button
                     type="button"
@@ -827,6 +868,15 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                 <MemePickerModal
                     isOpen
                     onClose={() => setIsMemePickerOpen(false)}
+                />
+            )}
+            {user && canSchedule && isScheduleOpen && (
+                <ScheduleModal
+                    isOpen
+                    onClose={() => setScheduleOpen(false)}
+                    username={user}
+                    buildOperations={async () => (await buildSnapOperations())?.operations as HiveOp[] ?? null}
+                    onScheduled={resetComposer}
                 />
             )}
         </div>

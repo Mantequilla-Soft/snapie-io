@@ -10,6 +10,8 @@ import { createComposer, type Beneficiary } from '@snapie/operations'
 import { awardPoints } from '@/lib/points/client'
 import { useUserSettings } from '@/hooks/useUserSettings'
 import type { Beneficiary as BeneficiaryInputType } from '@/components/compose/BeneficiariesInput'
+import ScheduleModal from '@/components/shared/ScheduleModal'
+import type { HiveOp } from '@/lib/scheduledPosts/validate'
 
 const Editor = dynamic(() => import('./Editor'), { ssr: false })
 
@@ -71,6 +73,7 @@ export default function Home() {
     { id: communityTag, title: 'Snapie' },
   ])
   const [draftRestored, setDraftRestored] = useState(false)
+  const [isScheduleOpen, setScheduleOpen] = useState(false)
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Sync state when search params change (e.g., same-route navigation from recording upload)
@@ -163,7 +166,10 @@ export default function Home() {
     })
   }
 
-  async function handleSubmit() {
+  /** Validates the form (toasting what is wrong) and builds the post's
+   *  operations. Shared by publishing now and scheduling, so a scheduled post
+   *  is exactly the post that would have been published. */
+  function buildPostOperations() {
     // Validation
     const titleValidation = validateTitle(title)
     if (!titleValidation.valid) {
@@ -174,7 +180,7 @@ export default function Home() {
         duration: 3000,
         isClosable: true,
       })
-      return
+      return null
     }
 
     const contentValidation = validateContent(markdown)
@@ -186,7 +192,7 @@ export default function Home() {
         duration: 3000,
         isClosable: true,
       })
-      return
+      return null
     }
 
     if (!user) {
@@ -197,7 +203,7 @@ export default function Home() {
         duration: 3000,
         isClosable: true,
       })
-      return
+      return null
     }
 
     // Log user object for debugging
@@ -218,48 +224,70 @@ export default function Home() {
         duration: 5000,
         isClosable: true,
       })
-      return
+      return null
     }
+
+    // Append video/audio embed URLs to body so they render as embeds in the post
+    let postBody = markdown
+    if (videoEmbedUrl) postBody = `${postBody}\n\n${videoEmbedUrl}`
+    if (audioEmbedUrl) postBody = `${postBody}\n\n${audioEmbedUrl}`
+
+    // Prepare image array for metadata (first image becomes thumbnail).
+    // For video posts the body has no image markdown, so pass the video
+    // thumbnail explicitly so it lands in json_metadata.image[0].
+    const imageArray = prepareImageArray(postBody, videoThumbnailUrl)
+
+    // Safety net: include any hashtag text still sitting in the input
+    // (e.g. never followed by a space/comma) so it isn't silently dropped.
+    const pendingTags = hashtagInput.trim().split(/[\s,]+/).filter(Boolean)
+    const finalTags = pendingTags.length ? [...hashtags, ...pendingTags] : hashtags
+
+    // Use SDK to build operations
+    const composerResult = blogComposer.build({
+      author: username,
+      body: postBody,
+      title: title,
+      permlink: generatePermlink(title),
+      parentAuthor: '',
+      parentPermlink: selectedCommunity,
+      tags: finalTags,
+      beneficiaries: beneficiaries.map(b => ({ account: b.account, weight: b.weight })),
+      percentHbd,
+      metadata: {
+        image: imageArray,
+        // OpenAttribute self-describing content-type marker — see
+        // internal-docs/open-attribute-snapie-setup.md
+        'snapie.blog': {}
+      }
+    })
+
+    return { username, composerResult }
+  }
+
+  /** Clears the form and saved draft after publishing or scheduling. */
+  function resetForm() {
+    localStorage.removeItem(DRAFT_KEY)
+    setDraftRestored(false)
+    setMarkdown('')
+    setTitle('')
+    setHashtags([])
+    setHashtagInput('')
+    setBeneficiaries([{ account: 'snapie', weight: 300 }])
+    setVideoEmbedUrl(null)
+    setAudioEmbedUrl(null)
+    setVideoThumbnailUrl(null)
+  }
+
+  async function handleSubmit() {
+    const built = buildPostOperations()
+    if (!built) return
+    const { username, composerResult } = built
 
     console.log('👤 Publishing as:', username);
 
     setIsSubmitting(true)
 
     try {
-      // Append video/audio embed URLs to body so they render as embeds in the post
-      let postBody = markdown
-      if (videoEmbedUrl) postBody = `${postBody}\n\n${videoEmbedUrl}`
-      if (audioEmbedUrl) postBody = `${postBody}\n\n${audioEmbedUrl}`
-
-      // Prepare image array for metadata (first image becomes thumbnail).
-      // For video posts the body has no image markdown, so pass the video
-      // thumbnail explicitly so it lands in json_metadata.image[0].
-      const imageArray = prepareImageArray(postBody, videoThumbnailUrl)
-
-      // Safety net: include any hashtag text still sitting in the input
-      // (e.g. never followed by a space/comma) so it isn't silently dropped.
-      const pendingTags = hashtagInput.trim().split(/[\s,]+/).filter(Boolean)
-      const finalTags = pendingTags.length ? [...hashtags, ...pendingTags] : hashtags
-
-      // Use SDK to build operations
-      const composerResult = blogComposer.build({
-        author: username,
-        body: postBody,
-        title: title,
-        permlink: generatePermlink(title),
-        parentAuthor: '',
-        parentPermlink: selectedCommunity,
-        tags: finalTags,
-        beneficiaries: beneficiaries.map(b => ({ account: b.account, weight: b.weight })),
-        percentHbd,
-        metadata: {
-          image: imageArray,
-          // OpenAttribute self-describing content-type marker — see
-          // internal-docs/open-attribute-snapie-setup.md
-          'snapie.blog': {}
-        }
-      })
-
       // Submit to Hive blockchain using Keychain
       console.log('📤 Submitting to Hive via Keychain:', { 
         operations: composerResult.operations,
@@ -286,16 +314,7 @@ export default function Home() {
         })
 
         // Clear form and saved draft
-        localStorage.removeItem(DRAFT_KEY)
-        setDraftRestored(false)
-        setMarkdown('')
-        setTitle('')
-        setHashtags([])
-        setHashtagInput('')
-        setBeneficiaries([{ account: 'snapie', weight: 300 }])
-        setVideoEmbedUrl(null)
-        setAudioEmbedUrl(null)
-        setVideoThumbnailUrl(null)
+        resetForm()
 
         // Redirect to post after delay (allow Hive node propagation)
         setTimeout(() => {
@@ -369,6 +388,7 @@ export default function Home() {
                 : undefined
           }
           onSubmit={handleSubmit}
+          onSchedule={user ? () => setScheduleOpen(true) : undefined}
           isSubmitting={isSubmitting}
           onVideoEmbedUrlChange={handleVideoEmbedUrlChange}
           onAudioEmbedUrlChange={setAudioEmbedUrl}
@@ -382,6 +402,16 @@ export default function Home() {
           onDiscardDraft={clearDraft}
         />
       </Flex>
+      {user && isScheduleOpen && (
+        <ScheduleModal
+          kind="post"
+          isOpen
+          onClose={() => setScheduleOpen(false)}
+          username={user}
+          buildOperations={async () => (buildPostOperations()?.composerResult.operations as HiveOp[] | undefined) ?? null}
+          onScheduled={resetForm}
+        />
+      )}
     </Flex>
   )
 }
