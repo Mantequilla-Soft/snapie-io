@@ -16,6 +16,10 @@ export const POST = withChatAuth(async (req, { username }) => {
     console.warn('[scheduled-posts] POST rejected: invalid_json', { username });
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }
+  if (typeof body !== 'object' || body === null || Array.isArray(body)) {
+    console.warn('[scheduled-posts] POST rejected: invalid_body', { username });
+    return NextResponse.json({ error: 'invalid_body' }, { status: 400 });
+  }
   const result = await createScheduledPost(username, body);
   if (result.status !== 'scheduled') {
     const ops = Array.isArray(body.operations) ? (body.operations as unknown[][]) : [];

@@ -74,6 +74,9 @@ export default function Home() {
   ])
   const [draftRestored, setDraftRestored] = useState(false)
   const [isScheduleOpen, setScheduleOpen] = useState(false)
+  // Bumped by resetForm so Editor remounts and drops its own video/audio state.
+  const [editorKey, setEditorKey] = useState(0)
+  const [hangoutMediaCleared, setHangoutMediaCleared] = useState(false)
   const draftTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Sync state when search params change (e.g., same-route navigation from recording upload)
@@ -276,6 +279,8 @@ export default function Home() {
     setVideoEmbedUrl(null)
     setAudioEmbedUrl(null)
     setVideoThumbnailUrl(null)
+    setHangoutMediaCleared(true)
+    setEditorKey(k => k + 1)
   }
 
   async function handleSubmit() {
@@ -370,6 +375,7 @@ export default function Home() {
         overflow="hidden" // Prevent internal scrolling
       >
         <Editor
+          key={editorKey}
           markdown={markdown}
           setMarkdown={setMarkdown}
           title={title}
@@ -393,8 +399,8 @@ export default function Home() {
           onVideoEmbedUrlChange={handleVideoEmbedUrlChange}
           onAudioEmbedUrlChange={setAudioEmbedUrl}
           onVideoThumbnailChange={setVideoThumbnailUrl}
-          initialVideoEmbedUrl={hangoutVideoUrl || null}
-          initialVideoThumbnail={hangoutVideoUrl ? hangoutThumbnail : null}
+          initialVideoEmbedUrl={hangoutMediaCleared ? null : hangoutVideoUrl || null}
+          initialVideoThumbnail={hangoutMediaCleared || !hangoutVideoUrl ? null : hangoutThumbnail}
           selectedCommunity={selectedCommunity}
           onCommunityChange={setSelectedCommunity}
           communityOptions={communityOptions}

@@ -26,8 +26,8 @@ function postOps(overrides: Record<string, unknown> = {}): HiveOp[] {
 
 describe('getSchedulerAccount', () => {
   it('is the posting-authority account, defaulting to snapie', () => {
-    expect(getSchedulerAccount({ NEXT_PUBLIC_POSTING_AUTHORITY_ACCOUNT: 'Other' })).toBe('other');
-    expect(getSchedulerAccount({})).toBe('snapie');
+    expect(getSchedulerAccount('Other')).toBe('other');
+    expect(getSchedulerAccount('')).toBe('snapie');
   });
 });
 
@@ -127,6 +127,28 @@ describe('runDuePosts', () => {
     await runDuePosts(deps);
     expect(calls.published).toEqual(['a']);
     expect(calls.broadcasts).toHaveLength(0);
+  });
+
+  it('marks a snap already on chain as published even if the author has since revoked the grant', async () => {
+    const { deps, calls } = makeDeps([claimed('a')], {
+      contentExists: vi.fn(async () => true),
+      getPostingAuthority: vi.fn(async () => ({ weight_threshold: 1, account_auths: [] })),
+    });
+    expect(await runDuePosts(deps)).toEqual({ published: 1, retried: 0, failed: 0 });
+    expect(calls.published).toEqual(['a']);
+    expect(calls.failed).toHaveLength(0);
+  });
+
+  it('does not fail or retry a post that is on chain when only recording it fails', async () => {
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { deps, calls } = makeDeps([claimed('a', 4)], {
+      markPublished: vi.fn(async () => { throw new Error('mongo down'); }),
+    });
+    expect(await runDuePosts(deps)).toEqual({ published: 0, retried: 0, failed: 0 });
+    expect(calls.broadcasts).toHaveLength(1);
+    expect(deps.markFailed).not.toHaveBeenCalled();
+    expect(deps.markRetry).not.toHaveBeenCalled();
+    err.mockRestore();
   });
 
   it('fails at once, without retrying, when the signer refuses the post', async () => {

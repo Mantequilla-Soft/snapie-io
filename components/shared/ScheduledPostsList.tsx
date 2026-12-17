@@ -54,12 +54,15 @@ export default function ScheduledPostsList({ username, variant = 'full' }: Sched
   async function handleCancel(id: string) {
     setCancelling(id);
     try {
-      if (await cancelScheduledSnap(username, id)) {
+      const result = await cancelScheduledSnap(username, id);
+      if (result === 'cancelled') {
         setPosts(prev => prev?.map(p => (p.id === id ? { ...p, status: 'cancelled' } : p)) ?? prev);
         toast({ title: 'Scheduled item cancelled', status: 'success', duration: 3000 });
-      } else {
+      } else if (result === 'conflict') {
         toast({ title: 'That one is already publishing and can no longer be cancelled.', status: 'warning', duration: 4000 });
         void load();
+      } else {
+        toast({ title: 'Could not cancel it. Check your connection and try again.', status: 'error', duration: 4000 });
       }
     } finally {
       setCancelling(null);

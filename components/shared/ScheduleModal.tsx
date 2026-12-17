@@ -108,11 +108,21 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
   const maxValue = toLocalInputValue(new Date(now + 30 * 24 * 60 * 60 * 1000));
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} size="md" isCentered scrollBehavior="inside">
+    // Stay open while the request is in flight: closing would free the composer,
+    // and the success callback would then clear whatever was typed after.
+    <Modal
+      isOpen={isOpen}
+      onClose={() => { if (!submitting) onClose(); }}
+      closeOnEsc={!submitting}
+      closeOnOverlayClick={!submitting}
+      size="md"
+      isCentered
+      scrollBehavior="inside"
+    >
       <ModalOverlay backdropFilter="blur(6px)" />
       <ModalContent bg="muted" borderColor="border" borderWidth="1px" color="text">
         <ModalHeader fontSize="lg" fontWeight={700}>Schedule {noun}</ModalHeader>
-        <ModalCloseButton />
+        <ModalCloseButton isDisabled={submitting} />
         <ModalBody>
           {!grant && !grantError && (
             <HStack py={6} justify="center"><Spinner size="sm" /><Text fontSize="sm">Checking your account…</Text></HStack>
@@ -164,7 +174,7 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
           {grantError && <Text mt={3} fontSize="sm" color="red.400">{grantError}</Text>}
         </ModalBody>
         <ModalFooter gap={2}>
-          <Button variant="ghost" onClick={onClose} size="sm">Close</Button>
+          <Button variant="ghost" onClick={onClose} size="sm" isDisabled={submitting}>Close</Button>
           {grant && !grant.granted && !isSnapieMode && (
             <Button colorScheme="blue" size="sm" onClick={handleGrant} isLoading={granting} loadingText="Waiting for approval">
               Enable scheduling

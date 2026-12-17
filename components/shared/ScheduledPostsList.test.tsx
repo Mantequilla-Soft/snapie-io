@@ -31,7 +31,7 @@ describe('ScheduledPostsList', () => {
       item({ id: 'a', body: 'hello later' }),
       item({ id: 'b', kind: 'post', title: 'My long post', status: 'published', permlink: 'my-long-post' }),
     ]);
-    mocks.cancelScheduledSnap.mockResolvedValue(true);
+    mocks.cancelScheduledSnap.mockResolvedValue('cancelled');
     renderList();
 
     expect(await screen.findByText('hello later')).toBeTruthy();
@@ -49,12 +49,24 @@ describe('ScheduledPostsList', () => {
     mocks.listScheduledSnaps
       .mockResolvedValueOnce([item({ id: 'a' })])
       .mockResolvedValueOnce([item({ id: 'a', status: 'publishing' })]);
-    mocks.cancelScheduledSnap.mockResolvedValue(false);
+    mocks.cancelScheduledSnap.mockResolvedValue('conflict');
     renderList();
 
     fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
     expect(await screen.findByText(/Publishing…/)).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Cancel' })).toBeNull();
+  });
+
+  it('shows an error and keeps the item when cancelling fails for another reason', async () => {
+    mocks.listScheduledSnaps.mockResolvedValue([item({ id: 'a', body: 'hello later' })]);
+    mocks.cancelScheduledSnap.mockResolvedValue('failed');
+    renderList();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(mocks.cancelScheduledSnap).toHaveBeenCalled());
+    expect(screen.getByText('hello later')).toBeTruthy();
+    expect(mocks.listScheduledSnaps).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
   });
 
   it('says when nothing is scheduled', async () => {

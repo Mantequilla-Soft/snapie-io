@@ -10,8 +10,12 @@
  *  Auth's service account (its SNAPIE_ACCOUNT), the same one Snapie's join
  *  flow already grants, so those users can schedule without an extra step.
  *  It must match the account Snapie Auth signs as. */
-export function getSchedulerAccount(env: Record<string, string | undefined> = process.env): string {
-  return (env.NEXT_PUBLIC_POSTING_AUTHORITY_ACCOUNT?.trim() || 'snapie').toLowerCase();
+export function getSchedulerAccount(
+  // Must stay a literal `process.env.NEXT_PUBLIC_…` read: Next inlines it into
+  // the browser bundle only in that form, never through a passed-around `env`.
+  configured: string | undefined = process.env.NEXT_PUBLIC_POSTING_AUTHORITY_ACCOUNT,
+): string {
+  return (configured?.trim() || 'snapie').toLowerCase();
 }
 
 export interface PostingAuthority {

@@ -67,13 +67,27 @@ export async function scheduleSnap(username: string, operations: HiveOp[], publi
 /** The user's scheduled items, or null when they could not be loaded
  *  (no session, network or server error) — distinct from "none". */
 export async function listScheduledSnaps(username: string): Promise<ScheduledPostView[] | null> {
-  const res = await authenticatedFetch(username, '/api/scheduled-posts', { method: 'GET' }, { silent: true });
-  if (!res?.ok) return null;
-  const data = await res.json().catch(() => null);
-  return Array.isArray(data?.posts) ? (data.posts as ScheduledPostView[]) : null;
+  try {
+    const res = await authenticatedFetch(username, '/api/scheduled-posts', { method: 'GET' }, { silent: true });
+    if (!res?.ok) return null;
+    const data = await res.json().catch(() => null);
+    return Array.isArray(data?.posts) ? (data.posts as ScheduledPostView[]) : null;
+  } catch {
+    return null;
+  }
 }
 
-export async function cancelScheduledSnap(username: string, id: string): Promise<boolean> {
-  const res = await authenticatedFetch(username, `/api/scheduled-posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
-  return Boolean(res?.ok);
+/** `conflict`: the server says it can no longer be cancelled (already
+ *  publishing or done). `failed`: no answer (session, network or server error),
+ *  so the item may still be pending and the user can try again. */
+export type CancelResult = 'cancelled' | 'conflict' | 'failed';
+
+export async function cancelScheduledSnap(username: string, id: string): Promise<CancelResult> {
+  try {
+    const res = await authenticatedFetch(username, `/api/scheduled-posts/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (res?.ok) return 'cancelled';
+    return res?.status === 409 ? 'conflict' : 'failed';
+  } catch {
+    return 'failed';
+  }
 }

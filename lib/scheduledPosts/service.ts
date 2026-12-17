@@ -110,6 +110,7 @@ async function broadcastViaSnapieAuth(
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), BROADCAST_TIMEOUT_MS);
   let res: Response;
+  let data: { txId?: string; error?: string };
   try {
     res = await fetch(`${baseUrl}/api/internal/scheduled-broadcast`, {
       method: 'POST',
@@ -117,10 +118,11 @@ async function broadcastViaSnapieAuth(
       body: JSON.stringify({ username, operations }),
       signal: controller.signal,
     });
+    // The deadline covers the body too: a stalled body must not hold the worker.
+    data = (await res.json().catch(() => ({}))) as { txId?: string; error?: string };
   } finally {
     clearTimeout(timer);
   }
-  const data = (await res.json().catch(() => ({}))) as { txId?: string; error?: string };
   if (res.ok && data.txId) return data.txId;
   const error = data.error || `snapie_auth_${res.status}`;
   if (res.status >= 400 && res.status < 500 && res.status !== 429) throw new PermanentPublishError(error);

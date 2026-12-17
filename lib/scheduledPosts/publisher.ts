@@ -6,12 +6,14 @@
  * One run:
  *  1. Atomically claim the oldest due row (pending → publishing). Two runs
  *     that overlap can never claim the same row.
- *  2. Check the author still grants the scheduler posting authority. If not,
- *     fail it for good: retrying will not help.
- *  3. If the snap is already on chain (a previous run broadcast it, then died
+ *  2. If the snap is already on chain (a previous run broadcast it, then died
  *     before recording that), mark it published without broadcasting again.
+ *     This comes first so a grant revoked since does not turn it into a failure.
+ *  3. Otherwise check the author still grants the scheduler posting authority.
+ *     If not, fail it for good: retrying will not help.
  *  4. Snaps: point at the current snaps container. Posts go out as stored.
- *     Broadcast.
+ *     Broadcast, then record it. If only the recording fails, the row stays
+ *     `publishing` and the stale-claim reclaim finishes it (step 2).
  *  5. On an error, put it back to pending with a later publish time, until
  *     it has used MAX_ATTEMPTS; then mark it failed with the error. A
  *     PermanentPublishError (the signer refused it) fails it at once.
@@ -76,28 +78,25 @@ export async function runDuePosts(deps: PublisherDeps): Promise<RunSummary> {
     const post = await deps.claimNext(now, new Date(now.getTime() - STALE_CLAIM_MS));
     if (!post) break;
 
+    let txId: string | undefined;
     try {
-      const posting = await deps.getPostingAuthority(post.username);
-      if (!hasGrantedScheduler(posting, deps.scheduler)) {
-        await deps.markFailed(post.id, 'scheduler_not_authorized');
-        summary.failed++;
-        continue;
-      }
+      // Reconcile first: a snap already on chain is published whatever the
+      // author's grant looks like now (it may have been revoked since).
+      if (!(await deps.contentExists(post.username, post.permlink))) {
+        const posting = await deps.getPostingAuthority(post.username);
+        if (!hasGrantedScheduler(posting, deps.scheduler)) {
+          await deps.markFailed(post.id, 'scheduler_not_authorized');
+          summary.failed++;
+          continue;
+        }
 
-      if (await deps.contentExists(post.username, post.permlink)) {
-        await deps.markPublished(post.id, undefined, deps.now());
-        summary.published++;
-        continue;
+        let operations = post.operations;
+        if (isSnap(operations)) {
+          container ??= await deps.getContainerPermlink();
+          operations = withContainer(operations, container);
+        }
+        txId = await deps.broadcast(post.username, operations);
       }
-
-      let operations = post.operations;
-      if (isSnap(operations)) {
-        container ??= await deps.getContainerPermlink();
-        operations = withContainer(operations, container);
-      }
-      const txId = await deps.broadcast(post.username, operations);
-      await deps.markPublished(post.id, txId, deps.now());
-      summary.published++;
     } catch (err) {
       const message = errorMessage(err);
       if (err instanceof PermanentPublishError || post.attempts >= MAX_ATTEMPTS) {
@@ -107,6 +106,17 @@ export async function runDuePosts(deps: PublisherDeps): Promise<RunSummary> {
         await deps.markRetry(post.id, message, new Date(now.getTime() + post.attempts * RETRY_STEP_MS));
         summary.retried++;
       }
+      continue;
+    }
+
+    // It is on chain now. A failure to record that is not a failed broadcast:
+    // leave the row `publishing`, so the stale-claim reclaim finds the post
+    // already on chain and marks it published, rather than retrying or failing it.
+    try {
+      await deps.markPublished(post.id, txId, deps.now());
+      summary.published++;
+    } catch (err) {
+      console.error(`[scheduled-posts] ${post.id} is on chain but could not be marked published:`, errorMessage(err));
     }
   }
 
