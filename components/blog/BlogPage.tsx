@@ -16,7 +16,7 @@ import { usePersonalMuteFilter } from '@/hooks/usePersonalMuteFilter';
 import { filterMutedAuthors } from '@/lib/hive/filterMutedAuthors';
 import { isDiscoveryEnabledFor } from '@/lib/discovery/config';
 import { parseHiveDate } from '@/lib/utils/hiveTimestamp';
-import { blogEffectiveSource, blogFeedKey, shouldKeepBlogSeed, type BlogSeedCursor } from '@/lib/blog/cardImages';
+import { blogEffectiveSource, blogFeedKey, nextBlogViewerEpoch, shouldKeepBlogSeed, type BlogSeedCursor } from '@/lib/blog/cardImages';
 
 export default function Blog({
     initialPosts = [],
@@ -68,6 +68,11 @@ export default function Blog({
     // its identity: landing on it by default keeps the server's first page.
     const effectiveSource = blogEffectiveSource(feedSource, settings.interestTags);
     const feedKey = blogFeedKey({ feedSource, interestTags: settings.interestTags, viewer });
+    // Reload when the viewer switches account or logs out (stored posts are
+    // filtered for the old viewer), but not when auth first resolves.
+    const [viewerEpoch, setViewerEpoch] = useState(() => nextBlogViewerEpoch({ viewer: null, epoch: 0 }, viewer));
+    const nextViewerEpoch = nextBlogViewerEpoch(viewerEpoch, viewer);
+    if (nextViewerEpoch !== viewerEpoch) setViewerEpoch(nextViewerEpoch);
     const hasSetDefaultTab = useRef(false);
 
     const tag = process.env.NEXT_PUBLIC_HIVE_SEARCH_TAG
@@ -89,6 +94,11 @@ export default function Blog({
             setFeedSource('foryou');
         }
     }, [showForYouTab]);
+
+    // Logging out hides For You; don't stay on a tab that's no longer there.
+    useEffect(() => {
+        if (!showForYouTab && feedSource === 'foryou') setFeedSource('snapie');
+    }, [showForYouTab, feedSource]);
 
     const params = useRef({
         tag: tag,
@@ -291,7 +301,7 @@ export default function Blog({
         // feed (it used to, dropping the server's first page for every
         // logged-in viewer and loading it again).
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [query, feedKey, tag, activeSearchTerm, mutedTagsKey]); // fetchPosts excluded - callback identity changes each render
+    }, [query, feedKey, viewerEpoch.epoch, tag, activeSearchTerm, mutedTagsKey]); // fetchPosts excluded - callback identity changes each render
 
     const visiblePosts = useMemo(
         () => filterMutedAuthors(allPosts, mutedSet),

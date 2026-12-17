@@ -203,8 +203,13 @@ export default function Home({
     // Retry the blended source fresh on every visit to "Latest". retry()
     // clears its loadError in this same batch, so the fallback effect below
     // can't read the old failure and flip straight back to snaps.
-    if (filter === 'all' && blendedFailed) blendedFeed.retry();
-    setBlendedFailed(false);
+    // The failure marker is cleared only here, with the retry: clearing it on
+    // a visit to another tab would leave loadError set with no retry, and
+    // coming back to Latest would fall straight back to snaps untried.
+    if (filter === 'all' && blendedFailed) {
+      blendedFeed.retry();
+      setBlendedFailed(false);
+    }
     setConversation(undefined); // Close conversation view when changing filter
     if (filter === 'all') acknowledge();
   };

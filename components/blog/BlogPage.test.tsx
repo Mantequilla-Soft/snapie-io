@@ -2,6 +2,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import type { Discussion } from '@hiveio/dhive';
+// Imported up front (vi.mock calls are hoisted above it), not per test: the
+// first load of the page and Chakra is slow under a full parallel run and
+// would otherwise count against one test's 5 s timeout.
+import Blog from './BlogPage';
 
 // The blog list must not throw away the server's first page when auth and
 // settings resolve after mount — that wipe-and-refetch is what made the
@@ -60,7 +64,6 @@ afterEach(() => {
 });
 
 async function renderBlog() {
-    const { default: Blog } = await import('./BlogPage');
     const utils = render(<Blog initialPosts={seed} initialCursor={{ author: 'bob', permlink: 'seed-2' }} initialHasMore />);
     return { ...utils, Blog };
 }
@@ -95,5 +98,36 @@ describe('Blog page first load', () => {
         const forYouCalls = fetchMock.mock.calls.filter(([url]) => String(url).includes('/api/discovery/blog-foryou'));
         expect(forYouCalls).toHaveLength(1);
         expect(findPosts).not.toHaveBeenCalled();
+    });
+
+    it('reloads when the viewer logs out, back on the Snapie tab', async () => {
+        const { rerender, Blog } = await renderBlog();
+        auth.username = 'meno';
+        await act(async () => {
+            rerender(<Blog initialPosts={seed} initialCursor={{ author: 'bob', permlink: 'seed-2' }} initialHasMore />);
+        });
+        expect(findPosts).not.toHaveBeenCalled();
+        auth.username = null;
+        await act(async () => {
+            rerender(<Blog initialPosts={seed} initialCursor={{ author: 'bob', permlink: 'seed-2' }} initialHasMore />);
+        });
+        expect(screen.getByTestId('tab').textContent).toBe('snapie');
+        expect(findPosts).toHaveBeenCalled();
+    });
+
+    it('reloads when the viewer switches account', async () => {
+        settingsState.interestTags = ['travel'];
+        const { rerender, Blog } = await renderBlog();
+        auth.username = 'meno';
+        await act(async () => {
+            rerender(<Blog initialPosts={seed} initialCursor={{ author: 'bob', permlink: 'seed-2' }} initialHasMore />);
+        });
+        auth.username = 'other';
+        await act(async () => {
+            rerender(<Blog initialPosts={seed} initialCursor={{ author: 'bob', permlink: 'seed-2' }} initialHasMore />);
+        });
+        const forYouCalls = fetchMock.mock.calls.map(([url]) => String(url)).filter(url => url.includes('/api/discovery/blog-foryou'));
+        expect(forYouCalls).toHaveLength(2);
+        expect(forYouCalls[1]).toContain('username=other');
     });
 });

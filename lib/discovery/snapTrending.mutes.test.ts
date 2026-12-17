@@ -54,9 +54,13 @@ vi.mock('@/lib/hive/hiveclient', () => ({
 
 let getDiscussionsCallCount = 0;
 
+// Community-wide mutes; empty until a test mutes someone after the pool
+// is already cached.
+let communityMuted = new Set<string>();
+
 const mutedListMock = vi.fn(async (username?: string) => {
-    if (username === 'meno') return new Set(['personallymutedauthor']);
-    return new Set<string>(); // no community-wide mutes for this fixture
+    if (username === 'meno') return new Set(['personallymutedauthor', ...communityMuted]);
+    return new Set(communityMuted);
 });
 
 vi.mock('@/lib/hive/muted-accounts', () => ({
@@ -91,5 +95,24 @@ describe('fetchTrendingSnapCandidates personal-mute filtering', () => {
         const authors = items.map(i => i.author);
         expect(authors).toContain('goodauthor');
         expect(authors).not.toContain('personallymutedauthor');
+    });
+});
+
+describe('community mutes on a cached pool', () => {
+    it('drops an author muted after the pool was built, for anonymous requests too', async () => {
+        const { fetchTrendingSnapCandidates, fetchForYouSnapCandidates } = await import('./snapTrending');
+        // Pool already cached by the tests above, built with no community mutes.
+        const before = await fetchTrendingSnapCandidates(10, 0);
+        expect(before.items.map(i => i.author)).toContain('goodauthor');
+
+        communityMuted = new Set(['goodauthor']);
+        try {
+            const trending = await fetchTrendingSnapCandidates(10, 0);
+            const forYou = await fetchForYouSnapCandidates(10, 0);
+            expect(trending.items.map(i => i.author)).not.toContain('goodauthor');
+            expect(forYou.items.map(i => i.author)).not.toContain('goodauthor');
+        } finally {
+            communityMuted = new Set();
+        }
     });
 });

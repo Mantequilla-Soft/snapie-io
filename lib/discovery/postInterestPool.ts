@@ -5,6 +5,7 @@ import { computeVelocityScore } from './snapTrending';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
 import { buildTopicSearchQuery } from './tagKeywordMatch';
 import { createSwrCache } from './swrCache';
+import { withoutMutedAuthors } from './servedMutes';
 
 export type PostDiscoveryReason = 'category-match' | 'topic-search';
 
@@ -244,10 +245,8 @@ export async function fetchPostInterestCandidates(
 ): Promise<{ items: Discussion[]; hasMore: boolean }> {
     let pool = await rankedCache.get(tags);
 
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(post => !personalMuted.has(post.author.toLowerCase()));
-    }
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
 
     return {
         items: pool.slice(offset, offset + limit),
