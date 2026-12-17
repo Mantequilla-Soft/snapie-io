@@ -22,6 +22,7 @@ import SnapList from '@/components/homepage/SnapList';
 import Conversation from '@/components/homepage/Conversation';
 import SnapReplyModal from '@/components/homepage/SnapReplyModal';
 import { useCurrentUser } from '@/hooks/useCurrentUser';
+import ScheduledPostsList from '@/components/shared/ScheduledPostsList';
 import { useAuthorMuteGate } from '@/hooks/useAuthorMuteGate';
 import MutedAuthorNotice from '@/components/shared/MutedAuthorNotice';
 import { Avatar } from '@/components/shared/Avatar';
@@ -55,6 +56,9 @@ interface ProfilePageProps {
   /** First blog page, so the Posts tab is in the initial HTML. */
   initialPosts?: any[];
 }
+
+/** Index of the owner-only Scheduled tab (after Snaps, Posts, Reblogs). */
+const SCHEDULED_TAB = 3;
 
 function postCursor(username: string, list: { permlink?: string; created?: string }[]) {
   const last = list[list.length - 1];
@@ -249,6 +253,11 @@ export default function ProfilePage({
   const { getTier } = usePatronStatus();
   const { getEquippedBadge } = useMoodBadges();
   const { openRoom } = useHangout();
+
+  // Leaving your own profile (or logging out) while on Scheduled: back to Snaps.
+  useEffect(() => {
+    if (!isOwner && activeTab === SCHEDULED_TAB) setActiveTab(0);
+  }, [isOwner, activeTab]);
 
   const profileMeta = profileInfo?.metadata?.profile || {};
   const followers = profileInfo?.stats?.followers || 0;
@@ -473,11 +482,13 @@ export default function ProfilePage({
       {/* Tabs */}
       <Container maxW="container.lg" mt={3} px={0}>
         {/* Not lazy: the Posts panel has to be in the first HTML for crawlers. */}
-        <Tabs defaultIndex={0} colorScheme="blue" onChange={handleTabChange}>
+        <Tabs index={activeTab === SCHEDULED_TAB && !isOwner ? 0 : activeTab} colorScheme="blue" onChange={handleTabChange}>
           <TabList px={4}>
             <Tab>Snaps</Tab>
             <Tab>Posts</Tab>
             <Tab>Reblogs</Tab>
+            {/* Private to the owner; last, so the public tabs keep their indexes. */}
+            {isOwner && <Tab>Scheduled</Tab>}
           </TabList>
 
           <TabPanels>
@@ -550,6 +561,14 @@ export default function ProfilePage({
                 </>
               )}
             </TabPanel>
+
+            {/* Scheduled tab (owner only). Mounted only when opened: loading it
+                needs a session, which can ask the wallet for a signature. */}
+            {isOwner && (
+              <TabPanel px={0}>
+                {activeTab === SCHEDULED_TAB && user && <ScheduledPostsList username={user} />}
+              </TabPanel>
+            )}
           </TabPanels>
         </Tabs>
       </Container>

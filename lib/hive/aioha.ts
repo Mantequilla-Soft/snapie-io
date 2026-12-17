@@ -200,6 +200,20 @@ export async function broadcastOps(
   }, title);
 }
 
+/** Let `account` sign posting ops (snaps, votes, custom_json) for the logged-in
+ *  user — used to enable scheduled snaps. Changing authorities is an
+ *  account_update, so the wallet asks for the active key. Funds stay out of
+ *  reach: posting authority cannot transfer or power down. */
+export async function addPostingAuthorityWithAioha(account: string, weight = 1) {
+  const aioha = currentAioha();
+  if (!aioha) throw new Error('Connect your Hive wallet to enable scheduling');
+  return withTxApproval(async () => {
+    const result = await aioha.addAccountAuthority(account, KeyTypes.Posting, weight);
+    if (!result.success) throw new Error(result.error || 'Could not grant posting authority');
+    return { success: true as const, result: result.result };
+  }, 'Approve posting authority');
+}
+
 export async function voteWithAioha(
   author: string,
   permlink: string,

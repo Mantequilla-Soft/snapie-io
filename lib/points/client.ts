@@ -57,6 +57,17 @@ function jwtExpiryMs(token: string): number | null {
   }
 }
 
+/** The account a session token was issued to (its `sub` claim). */
+function jwtSubject(token: string): string | null {
+  try {
+    const payload = token.split('.')[1];
+    const json = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    return typeof json.sub === 'string' ? json.sub : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Returns a usable session token, minting one via the same signed-challenge
  *  flow ChatPanel uses if the user doesn't already have one — previously,
  *  awardPoints() silently gave up here, so anyone who'd never opened Chat
@@ -74,8 +85,16 @@ export async function ensureSessionToken(username: string, opts: { silent?: bool
   const existing = localStorage.getItem(SESSION_TOKEN_KEY);
   if (existing) {
     const exp = jwtExpiryMs(existing);
-    if (exp === null || exp > Date.now() + TOKEN_EXPIRY_BUFFER_MS) return existing;
-    localStorage.removeItem(SESSION_TOKEN_KEY);
+    // A token left over from another account must never be reused: the server
+    // would act as that account (e.g. scheduling rejects with author_mismatch).
+    const owner = jwtSubject(existing);
+    if (owner !== null && owner !== username) {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
+    } else if (exp === null || exp > Date.now() + TOKEN_EXPIRY_BUFFER_MS) {
+      return existing;
+    } else {
+      localStorage.removeItem(SESSION_TOKEN_KEY);
+    }
   }
 
   // A cancelled "Enable Snapie Points" prompt is remembered for a cooldown.

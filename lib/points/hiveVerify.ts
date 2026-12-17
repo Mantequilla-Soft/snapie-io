@@ -1,4 +1,5 @@
 import HiveClient from '@/lib/hive/hiveclient';
+import { getContentOrNull } from '@/lib/hive/getContent';
 import { PointsActionType } from '@/lib/points/constants';
 
 interface HiveComment {
@@ -22,10 +23,7 @@ function isSnapieApp(jsonMetadata: string): boolean {
 }
 
 async function getContent(author: string, permlink: string): Promise<HiveComment | null> {
-  const res = await HiveClient.database.call('get_content', [author, permlink]);
-  // get_content returns a stub with author === '' when the post doesn't exist.
-  if (!res || !res.author) return null;
-  return res as HiveComment;
+  return getContentOrNull<HiveComment>(author, permlink);
 }
 
 async function getRebloggedBy(author: string, permlink: string): Promise<string[]> {
