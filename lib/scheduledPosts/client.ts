@@ -54,6 +54,12 @@ export async function scheduleSnap(username: string, operations: HiveOp[], publi
   }, { signTitle: 'Sign in to schedule snaps' });
   if (!res) throw new Error('Could not start a session. Please try again.');
   const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    console.error('[scheduled-posts] schedule failed', res.status, data);
+    if (!ERROR_TEXT[data.error]) {
+      throw new Error(`Could not schedule this snap (${data.error ?? res.status}).`);
+    }
+  }
   if (!res.ok) throw new Error(ERROR_TEXT[data.error] ?? 'Could not schedule this snap. Please try again.');
   return data.post as ScheduledPostView;
 }

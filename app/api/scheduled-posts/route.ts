@@ -13,9 +13,27 @@ export const POST = withChatAuth(async (req, { username }) => {
   try {
     body = await req.json();
   } catch {
+    console.warn('[scheduled-posts] POST rejected: invalid_json', { username });
     return NextResponse.json({ error: 'invalid_json' }, { status: 400 });
   }
   const result = await createScheduledPost(username, body);
+  if (result.status !== 'scheduled') {
+    const ops = Array.isArray(body.operations) ? (body.operations as unknown[][]) : [];
+    const c = (ops[0]?.[1] ?? {}) as Record<string, unknown>;
+    console.warn('[scheduled-posts] POST rejected:', {
+      username,
+      status: result.status,
+      error: result.status === 'invalid' ? result.error : undefined,
+      publishAt: body.publishAt,
+      opCount: ops.length,
+      opNames: ops.map(o => o?.[0]),
+      author: c.author,
+      parent_author: c.parent_author,
+      parent_permlink: c.parent_permlink,
+      permlink: c.permlink,
+      jsonMetadataType: typeof c.json_metadata,
+    });
+  }
   switch (result.status) {
     case 'scheduled':
       return NextResponse.json({ post: result.post }, { status: 201 });
