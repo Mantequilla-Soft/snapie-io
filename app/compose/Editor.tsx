@@ -206,6 +206,8 @@ interface EditorProps {
   setBeneficiaries: (beneficiaries: Beneficiary[]) => void;
   lockedAccounts?: string[];
   onSubmit: () => void;
+  /** Opens scheduling; the Schedule button is hidden when absent. */
+  onSchedule?: () => void;
   isSubmitting?: boolean;
   onVideoEmbedUrlChange?: (url: string | null) => void;
   onAudioEmbedUrlChange?: (url: string | null) => void;
@@ -221,7 +223,7 @@ interface EditorProps {
   onDiscardDraft?: () => void;
 }
 
-const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hashtagInput, setHashtagInput, hashtags, setHashtags, beneficiaries, setBeneficiaries, lockedAccounts, onSubmit, isSubmitting = false, onVideoEmbedUrlChange, onAudioEmbedUrlChange, onVideoThumbnailChange, initialVideoEmbedUrl, initialVideoThumbnail, selectedCommunity, onCommunityChange, communityOptions, draftRestored, onDiscardDraft }) => {
+const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hashtagInput, setHashtagInput, hashtags, setHashtags, beneficiaries, setBeneficiaries, lockedAccounts, onSubmit, onSchedule, isSubmitting = false, onVideoEmbedUrlChange, onAudioEmbedUrlChange, onVideoThumbnailChange, initialVideoEmbedUrl, initialVideoThumbnail, selectedCommunity, onCommunityChange, communityOptions, draftRestored, onDiscardDraft }) => {
     const textareaRef = useRef<HTMLTextAreaElement>(null);
     const toast = useToast();
     const wordCount = useMemo(() => getWordCount(markdown), [markdown]);
@@ -1301,8 +1303,20 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
                             lockedAccounts={lockedAccounts}
                         />
                         
-                        {/* Submit Button */}
-                        <Flex justify="flex-end">
+                        {/* Submit Buttons */}
+                        <Flex justify="flex-end" gap={2}>
+                            {onSchedule && (
+                                <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    color="primary"
+                                    onClick={onSchedule}
+                                    isDisabled={isSubmitting || whisperState !== 'idle' || !title.trim() || !markdown.trim()}
+                                    title="Publish this post later"
+                                >
+                                    Schedule
+                                </Button>
+                            )}
                             <Button
                                 size="sm"
                                 variant="outline"
