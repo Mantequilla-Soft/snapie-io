@@ -1498,14 +1498,13 @@ export default function ChatPanel({
     setUploadingImage(true);
     setPanelError('');
     try {
-      const signatureRes = await signMessageWithAioha(file.name, KeyTypes.Posting);
-      if (!signatureRes.success || !signatureRes.result) {
-        throw new Error('Could not sign image upload request');
-      }
+      // No signature: images.hive.blog only accepts one over the image's
+      // bytes, never the file name this used to sign, so every chat upload
+      // already ended up on the 3Speak fallback. Signing only cost wallet
+      // users a prompt, and emancipated Snapie Auth users can't sign an
+      // unbound message at all (snapie-auth only signs "<app>:<user>:…").
       const form = new FormData();
       form.append('file', file);
-      form.append('username', user);
-      form.append('signature', String(signatureRes.result));
       const response = await fetch('/api/upload-image', {
         method: 'POST',
         body: form,
