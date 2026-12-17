@@ -19,5 +19,9 @@ async function startNodeOnlyServices() {
   if (process.env.NEXT_RUNTIME === 'nodejs') {
     const { startScheduledPostsWorker } = await import('./lib/scheduledPosts/worker');
     startScheduledPostsWorker();
+    // Fill the discovery pools now so the first visitor after a deploy
+    // doesn't wait on a ~12 s Hive walk. Not awaited: boot doesn't wait.
+    const { warmDiscoveryPools } = await import('./lib/discovery/warmup');
+    void warmDiscoveryPools();
   }
 }

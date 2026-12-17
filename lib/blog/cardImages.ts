@@ -8,6 +8,32 @@ export interface BlogSeedCursor {
 }
 
 /**
+ * The tab whose data the blog list actually fetches. "For You" with no
+ * interests picked shows the Snapie tab's own feed (community, `created`),
+ * so it counts as `snapie`: switching between the two, or a logged-in
+ * viewer landing on For You by default, keeps the posts already on screen.
+ */
+export function blogEffectiveSource(feedSource: string, interestTags: readonly string[]): string {
+  return feedSource === 'foryou' && interestTags.length === 0 ? 'snapie' : feedSource;
+}
+
+/**
+ * Identity of what the blog list is showing. The list wipes and refetches
+ * only when this changes, not on every settings or auth update: the viewer
+ * only matters to Following, and interest tags only to a warm For You.
+ */
+export function blogFeedKey(input: {
+  feedSource: string;
+  interestTags: readonly string[];
+  viewer?: string | null;
+}): string {
+  const source = blogEffectiveSource(input.feedSource, input.interestTags);
+  if (source === 'foryou') return `foryou:${input.interestTags.join(',')}`;
+  if (source === 'following') return `following:${input.viewer ?? ''}`;
+  return source;
+}
+
+/**
  * True when the server seed is the page the client is about to show, so
  * the mount effect must not wipe it and refetch page 1.
  * The seed is the logged-out default: Snapie tab, `created`, no search.

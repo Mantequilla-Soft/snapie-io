@@ -2,6 +2,7 @@ import { ExtendedComment } from '@/hooks/useComments';
 import HiveClient from '@/lib/hive/hiveclient';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
 import { CONTAINER_AUTHOR, MAX_AGE_HOURS, parseHiveTimestamp } from './snapTrending';
+import { createSwrCache } from './swrCache';
 
 // How far back "dormant" reaches — confirmed with the user: enough to catch
 // content that goes viral a year after it was posted (their own example),
@@ -242,12 +243,12 @@ async function buildResurrectionPool(): Promise<ExtendedComment[]> {
         .slice(0, RESURRECTION_POOL_SIZE);
 }
 
-interface CacheEntry {
-    expiresAt: number;
-    promise: Promise<ExtendedComment[]>;
-}
-
-let resurrectionCache: CacheEntry | null = null;
+const resurrectionCache = createSwrCache<'all', ExtendedComment[]>(
+    () => buildResurrectionPool(),
+    // A sprinkle: an old one is still worth showing, so it never expires
+    // into a wait (see peekResurrectionCandidates).
+    { name: 'resurrection', ttlMs: RESURRECTION_CACHE_TTL_MS, maxStaleMs: Infinity },
+);
 
 /** Cached pool of currently-bursting dormant content — shared across every
  *  visitor for the TTL window, same "one Hive walk serves everyone" shape
@@ -255,9 +256,13 @@ let resurrectionCache: CacheEntry | null = null;
  *  (via lib/discovery/interleave.ts's interleaveCandidates) into the
  *  Trending/For You pools, not fetched as its own list. */
 export async function fetchResurrectionCandidates(): Promise<ExtendedComment[]> {
-    const now = Date.now();
-    if (!resurrectionCache || resurrectionCache.expiresAt < now) {
-        resurrectionCache = { expiresAt: now + RESURRECTION_CACHE_TTL_MS, promise: buildResurrectionPool() };
-    }
-    return resurrectionCache.promise;
+    return resurrectionCache.get('all');
+}
+
+/** The resurrection pool without waiting: what the last build produced
+ *  (starting a rebuild when it is older than its TTL), or [] while the first
+ *  build runs. The build is tens of seconds of Hive calls; the Trending and
+ *  For You pools use this so a 2-item sprinkle never holds up the feed. */
+export function peekResurrectionCandidates(): ExtendedComment[] {
+    return resurrectionCache.peek('all') ?? [];
 }

@@ -16,7 +16,7 @@ import { usePersonalMuteFilter } from '@/hooks/usePersonalMuteFilter';
 import { filterMutedAuthors } from '@/lib/hive/filterMutedAuthors';
 import { isDiscoveryEnabledFor } from '@/lib/discovery/config';
 import { parseHiveDate } from '@/lib/utils/hiveTimestamp';
-import { shouldKeepBlogSeed, type BlogSeedCursor } from '@/lib/blog/cardImages';
+import { blogEffectiveSource, blogFeedKey, shouldKeepBlogSeed, type BlogSeedCursor } from '@/lib/blog/cardImages';
 
 export default function Blog({
     initialPosts = [],
@@ -62,9 +62,12 @@ export default function Blog({
     // Discovery Engine — same flag+allowlist gate as everywhere else this
     // feature appears (see lib/discovery/config.ts).
     const showForYouTab = isDiscoveryEnabledFor(username);
-    const interestTagsKey = settings.interestTags.join(',');
     const { key: mutedTagsKey } = useContentFilter();
     const isForYouCold = feedSource === 'foryou' && settings.interestTags.length === 0;
+    // Cold For You fetches exactly what the Snapie tab does, so it shares
+    // its identity: landing on it by default keeps the server's first page.
+    const effectiveSource = blogEffectiveSource(feedSource, settings.interestTags);
+    const feedKey = blogFeedKey({ feedSource, interestTags: settings.interestTags, viewer });
     const hasSetDefaultTab = useRef(false);
 
     const tag = process.env.NEXT_PUBLIC_HIVE_SEARCH_TAG
@@ -264,7 +267,7 @@ export default function Blog({
         // for it, and the next fetch would repeat page 1.
         if (!keptSeed.current && shouldKeepBlogSeed({
             seedCount: initialPosts.length,
-            feedSource,
+            feedSource: effectiveSource,
             query,
             activeSearchTerm,
         })) {
@@ -283,8 +286,12 @@ export default function Blog({
         forYouOffsetRef.current = 0;
         seenKeysRef.current.clear();
         fetchPosts();
+        // feedKey, not feedSource/viewer/interest tags: auth and settings
+        // resolving after mount must not wipe a list that is still the same
+        // feed (it used to, dropping the server's first page for every
+        // logged-in viewer and loading it again).
         // eslint-disable-next-line react-hooks/exhaustive-deps
-    }, [query, feedSource, tag, activeSearchTerm, viewer, interestTagsKey, mutedTagsKey]); // fetchPosts excluded - callback identity changes each render
+    }, [query, feedKey, tag, activeSearchTerm, mutedTagsKey]); // fetchPosts excluded - callback identity changes each render
 
     const visiblePosts = useMemo(
         () => filterMutedAuthors(allPosts, mutedSet),

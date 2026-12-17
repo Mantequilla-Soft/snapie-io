@@ -2,8 +2,9 @@ import { ExtendedComment } from '@/hooks/useComments';
 import { getRawSnapPool, computeVelocityScore, isWithinDiscoveryWindow, isSnapieCommunityPost, rankForYouCandidates } from './snapTrending';
 import { fetchSidecarFeed, SidecarFeedItem } from './sidecarClient';
 import { matchTagsToCategories } from './tagKeywordMatch';
-import { fetchResurrectionCandidates } from './contentResurrection';
+import { peekResurrectionCandidates } from './contentResurrection';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
+import { createSwrCache } from './swrCache';
 
 // A resurrected item doesn't need to match the requester's interest tags —
 // same relaxation as the community-content backfill below (neither is
@@ -110,11 +111,13 @@ export function backfillWithCommunityContent(
  *  mutes are applied per-request, after the cache lookup, below. */
 async function buildWarmPool(tags: string[]): Promise<ExtendedComment[]> {
     const now = Date.now();
-    const [snapPool, wavePool, communityMuted, resurrected] = await Promise.all([
+    // Never wait on the resurrection build (tens of seconds) for a 2-item
+    // sprinkle: use what it last produced, if anything.
+    const resurrected = peekResurrectionCandidates();
+    const [snapPool, wavePool, communityMuted] = await Promise.all([
         getRawSnapPool(),
         fetchWavePool(),
         mutedAccountsManager.getMutedList(),
-        fetchResurrectionCandidates(),
     ]);
 
     const combined = [...snapPool, ...wavePool].filter(item => !communityMuted.has(item.author.toLowerCase()));
@@ -137,16 +140,16 @@ async function buildWarmPool(tags: string[]): Promise<ExtendedComment[]> {
     return [...withResurrection, ...fallback];
 }
 
-interface CacheEntry {
-    expiresAt: number;
-    promise: Promise<ExtendedComment[]>;
-}
-
 // Keyed by the sorted tag combination — most users share one of a small
 // number of combinations given a fixed topic vocabulary, so this scales at
-// ~1000 WAU without a background scheduler. Rebuilds lazily on the next
-// request past expiry, same pattern as snapTrending.ts's single-slot cache.
-const cache = new Map<string, CacheEntry>();
+// ~1000 WAU without a background scheduler. Stale-while-revalidate, like
+// snapTrending.ts's pools (see swrCache.ts): past the TTL the old pool is
+// served while it rebuilds behind the request.
+const cache = createSwrCache<string[], ExtendedComment[]>(
+    tags => buildWarmPool(tags),
+    { name: 'forYouWarm', ttlMs: CACHE_TTL_MS },
+    tagsCacheKey,
+);
 
 /** Cross-community, snaps+waves candidate pool ranked by interest-tag match
  *  + engagement, for the warm-state "For You" feed. `username`, if provided,
@@ -158,14 +161,7 @@ export async function fetchWarmForYouCandidates(
     offset: number = 0,
     username?: string,
 ): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
-    const key = tagsCacheKey(tags);
-    const now = Date.now();
-    const existing = cache.get(key);
-    if (!existing || existing.expiresAt < now) {
-        cache.set(key, { expiresAt: now + CACHE_TTL_MS, promise: buildWarmPool(tags) });
-    }
-
-    let pool = await cache.get(key)!.promise;
+    let pool = await cache.get(tags);
 
     if (username) {
         const personalMuted = await mutedAccountsManager.getMutedList(username);
