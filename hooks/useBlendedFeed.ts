@@ -100,10 +100,23 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
   // fetching forever. Same order of magnitude as useSnaps' container cap.
   const MAX_PAGES_PER_FETCH = 5;
   // In-request retries before a page counts as failed. A failed page keeps
-  // hasMore true so the next scroll trigger tries again.
+  // hasMore true so the feed can resume once the sidecar is back.
   const RETRY_DELAYS_MS = [800, 2000];
+  // After a failed page, wait this long before trying it again on our own.
+  // One entry per automatic retry; once they run out the hook stops until
+  // retry() or refresh(). Without this, SnapList's sentinel asked for the
+  // next page every time isLoading went false, so a sidecar outage turned
+  // into an endless /api/feed loop behind "Loading posts...".
+  const FAILURE_BACKOFF_MS = [5000, 15000];
   const MUTE_LIST_WAIT_MS = 6000;
   const [loadError, setLoadError] = useState(false);
+  const consecutiveFailuresRef = useRef(0);
+  const backoffTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const clearBackoff = () => {
+    consecutiveFailuresRef.current = 0;
+    if (backoffTimerRef.current) clearTimeout(backoffTimerRef.current);
+    backoffTimerRef.current = null;
+  };
 
   // One page request. A non-OK status or malformed body throws so the caller
   // can retry — it must never be read as "no more history".
@@ -222,6 +235,8 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
     }
     leftSeedRef.current = true;
     fetchGenerationRef.current += 1;
+    clearBackoff();
+    setLoadError(false);
     lastCreatedRef.current = null;
     fetchedPermlinksRef.current.clear();
     isFetchingRef.current = false;
@@ -260,6 +275,7 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
         const { comments: newItems, hasMoreData } = await getMoreFeedItems(isStale);
         if (isStale()) return;
 
+        clearBackoff();
         setLoadError(false);
         setHasMore(hasMoreData);
         setComments(prev => {
@@ -271,6 +287,14 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
         if (!isStale()) {
           console.error('Error fetching blended feed:', err);
           setLoadError(true);
+          const failures = ++consecutiveFailuresRef.current;
+          const delay = FAILURE_BACKOFF_MS[failures - 1];
+          if (delay !== undefined) {
+            backoffTimerRef.current = setTimeout(() => {
+              backoffTimerRef.current = null;
+              setFetchTrigger(prev => prev + 1);
+            }, delay);
+          }
         }
       } finally {
         if (!isStale()) {
@@ -285,6 +309,10 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentPage, fetchTrigger, enabled]);
 
+  useEffect(() => () => {
+    if (backoffTimerRef.current) clearTimeout(backoffTimerRef.current);
+  }, []);
+
   useEffect(() => {
     return mutedAccountsManager.subscribePersonalMute((author) => {
       const target = author.toLowerCase();
@@ -292,14 +320,27 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
     });
   }, []);
 
+  // Scroll/sentinel triggers. While a page is failing, the backoff timer
+  // above owns retries; only retry() (the explicit button) skips the wait.
   const loadNextPage = useCallback(() => {
-    if (isLoading || !hasMore || isThrottledRef.current) return;
+    if (isLoading || !hasMore || loadError || isThrottledRef.current) return;
     isThrottledRef.current = true;
     setCurrentPage(prev => prev + 1);
     setTimeout(() => { isThrottledRef.current = false; }, 1000);
-  }, [isLoading, hasMore]);
+  }, [isLoading, hasMore, loadError]);
+
+  // Explicit retry of the failed page: drops any pending backoff and starts
+  // a fresh round of automatic retries.
+  const retry = useCallback(() => {
+    if (isFetchingRef.current) return;
+    clearBackoff();
+    setLoadError(false);
+    setFetchTrigger(prev => prev + 1);
+  }, []);
 
   const refresh = () => {
+    clearBackoff();
+    setLoadError(false);
     lastCreatedRef.current = null;
     fetchedPermlinksRef.current.clear();
     isFetchingRef.current = false;
@@ -343,5 +384,5 @@ export const useBlendedFeed = ({ username, enabled = true, initialPage = null }:
     [comments, personalMutedSet],
   );
 
-  return { comments: visibleComments, isLoading, loadNextPage, hasMore, hasFetchedOnce, loadError, refresh, refreshComment };
+  return { comments: visibleComments, isLoading, loadNextPage, hasMore, hasFetchedOnce, loadError, retry, refresh, refreshComment };
 };
