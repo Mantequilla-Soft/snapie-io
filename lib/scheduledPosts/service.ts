@@ -126,8 +126,8 @@ async function broadcastViaSnapieAuth(
   throw new Error(error);
 }
 
-/** Wire the publisher to Mongo, Hive reads and Snapie Auth. Throws when Snapie
- *  Auth is not configured, so a misconfigured cron fails loudly. */
+/** Wire the publisher to Mongo, Hive reads and Snapie Auth. Called once a
+ *  minute by worker.ts. Throws when Snapie Auth is not configured. */
 export async function publishDueScheduledPosts(): Promise<RunSummary> {
   const baseUrl = process.env.SNAPIE_AUTH_URL?.trim().replace(/\/+$/, '');
   const internalKey = process.env.SNAPIE_AUTH_INTERNAL_KEY?.trim();

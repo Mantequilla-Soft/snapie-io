@@ -26,7 +26,7 @@ export const MAX_ATTEMPTS = 4;
 export const RETRY_STEP_MS = 2 * 60 * 1000;
 /** A row left in `publishing` this long is assumed abandoned by a crashed run. */
 export const STALE_CLAIM_MS = 5 * 60 * 1000;
-/** Rows handled per run, so one run never outlives the next cron tick. */
+/** Rows handled per run, so one run never outlives the next minute's tick. */
 export const MAX_PER_RUN = 20;
 
 /** Thrown by `broadcast` when the signer refused the post for a reason a
