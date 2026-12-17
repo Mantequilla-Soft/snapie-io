@@ -27,9 +27,13 @@ const REPLIES: Partial<ExtendedComment>[] = [
 vi.mock('@/lib/hive/hiveclient', () => ({
     default: {
         database: {
-            call: vi.fn(async (method: string, _params: unknown[]) => {
+            call: vi.fn(async (method: string, params: unknown[]) => {
                 if (method === 'get_discussions_by_author_before_date') {
-                    // First call returns the one fixture container; every
+                    // The resurrection walk (contentResurrection.ts) starts
+                    // at the 48h window edge and runs alongside the live
+                    // walk; it gets nothing here.
+                    if (Date.parse(String(params[2])) < Date.parse('2026-07-07T10:00:00Z')) return [];
+                    // First live call returns the one fixture container; every
                     // subsequent call returns empty so the raw-pool walk's
                     // while loop breaks immediately instead of looping to
                     // MAX_CONTAINERS_TO_SCAN.
