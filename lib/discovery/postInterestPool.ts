@@ -4,6 +4,8 @@ import { getOrFetchPostCategories } from './postCategoryCache';
 import { computeVelocityScore } from './snapTrending';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
 import { buildTopicSearchQuery } from './tagKeywordMatch';
+import { createSwrCache } from './swrCache';
+import { withoutMutedAuthors } from './servedMutes';
 
 export type PostDiscoveryReason = 'category-match' | 'topic-search';
 
@@ -34,11 +36,6 @@ const SCAFFOLD_AUTHORS = new Set(['peak.snaps', 'ecency.waves']);
 
 const HIVESENSE_SEARCH_URL = 'https://api.hive.blog/hivesense-api/posts/search';
 
-interface RawCacheEntry {
-    expiresAt: number;
-    promise: Promise<Discussion[]>;
-}
-let rawPoolCache: RawCacheEntry | null = null;
 
 // bridge.get_ranked_posts directly via the isomorphic HiveClient
 // (lib/hive/hiveclient.tsx) — NOT lib/hive/client-functions.ts's findPosts,
@@ -76,12 +73,11 @@ async function fetchRawPostPool(): Promise<Discussion[]> {
     return combined;
 }
 
-function getRawPostPool(): Promise<Discussion[]> {
-    const now = Date.now();
-    if (!rawPoolCache || rawPoolCache.expiresAt < now) {
-        rawPoolCache = { expiresAt: now + RAW_POOL_CACHE_TTL_MS, promise: fetchRawPostPool() };
-    }
-    return rawPoolCache.promise;
+// Stale-while-revalidate, like the snap pools (see swrCache.ts).
+const rawPoolCache = createSwrCache<'all', Discussion[]>(() => fetchRawPostPool(), { name: 'postRaw', ttlMs: RAW_POOL_CACHE_TTL_MS });
+
+export function getRawPostPool(): Promise<Discussion[]> {
+    return rawPoolCache.get('all');
 }
 
 /** Pure core: velocity-ranks candidates, then filters to those whose
@@ -227,15 +223,14 @@ async function buildPostPool(tags: string[]): Promise<Discussion[]> {
     return [...matched, ...fallback];
 }
 
-interface RankedCacheEntry {
-    expiresAt: number;
-    promise: Promise<Discussion[]>;
-}
-
 // Keyed by the sorted tag combination — same reasoning as forYouWarm.ts's
 // cache: most users share one of a small number of combinations given a
-// fixed topic vocabulary.
-const rankedCache = new Map<string, RankedCacheEntry>();
+// fixed topic vocabulary. Stale-while-revalidate (see swrCache.ts).
+const rankedCache = createSwrCache<string[], Discussion[]>(
+    tags => buildPostPool(tags),
+    { name: 'postInterest', ttlMs: RANKED_POOL_CACHE_TTL_MS },
+    tagsCacheKey,
+);
 
 /** Cross-community, genuine-post candidate pool ranked by interest-tag
  *  match + engagement, for the Blog "For You" tab. `username`, if provided,
@@ -248,19 +243,10 @@ export async function fetchPostInterestCandidates(
     offset: number = 0,
     username?: string,
 ): Promise<{ items: Discussion[]; hasMore: boolean }> {
-    const key = tagsCacheKey(tags);
-    const now = Date.now();
-    const existing = rankedCache.get(key);
-    if (!existing || existing.expiresAt < now) {
-        rankedCache.set(key, { expiresAt: now + RANKED_POOL_CACHE_TTL_MS, promise: buildPostPool(tags) });
-    }
+    let pool = await rankedCache.get(tags);
 
-    let pool = await rankedCache.get(key)!.promise;
-
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(post => !personalMuted.has(post.author.toLowerCase()));
-    }
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
 
     return {
         items: pool.slice(offset, offset + limit),

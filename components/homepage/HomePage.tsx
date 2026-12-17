@@ -200,7 +200,16 @@ export default function Home({
 
   const handleFilterChange = (filter: SnapFilterType) => {
     setActiveFilter(filter);
-    setBlendedFailed(false); // retry the blended source fresh on every visit to "Latest"
+    // Retry the blended source fresh on every visit to "Latest". retry()
+    // clears its loadError in this same batch, so the fallback effect below
+    // can't read the old failure and flip straight back to snaps.
+    // The failure marker is cleared only here, with the retry: clearing it on
+    // a visit to another tab would leave loadError set with no retry, and
+    // coming back to Latest would fall straight back to snaps untried.
+    if (filter === 'all' && blendedFailed) {
+      blendedFeed.retry();
+      setBlendedFailed(false);
+    }
     setConversation(undefined); // Close conversation view when changing filter
     if (filter === 'all') acknowledge();
   };
@@ -248,7 +257,9 @@ export default function Home({
   });
   const blendedFeed = useBlendedFeed({
     username: user || undefined,
-    enabled: ENABLE_BLENDED_FEED && activeFilter === 'all',
+    // Off once we've fallen back to snaps, or it keeps retrying a dead sidecar
+    // in the background while the snaps feed is on screen.
+    enabled: showBlendedForAll,
     initialPage: ENABLE_BLENDED_FEED ? initialSnapPage : null,
   });
   const trendingFeed = useTrendingFeed({ enabled: isTrendingTab, extraQuery: personalMuteQuery, filter: contentFilter, username: user || undefined });
@@ -292,16 +303,22 @@ export default function Home({
   const discoveryEnabled = showTrendingTab && activeFilter === 'all';
   const { candidates: discoveryItems } = useDiscoveryCandidates({ enabled: discoveryEnabled, username: user || undefined, filter: contentFilter });
 
-  // First-page probe: if the blended source comes back empty, fall back to
-  // snaps-only for this session. Scoped to the first page only — a sidecar
+  // First-page probe: if the blended source comes back empty, or fails with
+  // nothing on screen (sidecar down: /api/feed answers 502 with hasMore
+  // still true), fall back to snaps-only for this session. Scoped to the first page only — a sidecar
   // outage is a launch-day/persistent condition worth guarding against; a
   // hiccup deep into scrolling is the same class of "ran out of results"
   // every filter's own scan cap can already legitimately produce.
   useEffect(() => {
-    if (showBlendedForAll && blendedFeed.hasFetchedOnce && blendedFeed.comments.length === 0 && !blendedFeed.hasMore) {
+    if (
+      showBlendedForAll &&
+      blendedFeed.hasFetchedOnce &&
+      blendedFeed.comments.length === 0 &&
+      (!blendedFeed.hasMore || blendedFeed.loadError)
+    ) {
       setBlendedFailed(true);
     }
-  }, [showBlendedForAll, blendedFeed.hasFetchedOnce, blendedFeed.comments.length, blendedFeed.hasMore]);
+  }, [showBlendedForAll, blendedFeed.hasFetchedOnce, blendedFeed.comments.length, blendedFeed.hasMore, blendedFeed.loadError]);
 
   // Matches whatever "Latest" is actually showing right now — blended when
   // healthy, snap-only during the same fallback window the feed itself uses.

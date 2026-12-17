@@ -95,6 +95,9 @@ interface InfiniteScrollData {
   /** True when the last page fetch failed after retries. `hasMore` stays
    *  true so the feed can resume; this only drives a visible retry prompt. */
   loadError?: boolean;
+  /** Retries the failed page now, skipping the hook's backoff. Hooks with
+   *  a backoff ignore loadNextPage while loadError is set. */
+  retry?: () => void;
   refresh?: () => void; // Function to refresh the feed
   /** Reconciles one comment's optimistic vote data against the real settled
    *  chain value — see the matching helper in useSnaps.ts/useProfileSnaps.ts
@@ -119,7 +122,7 @@ export default function SnapList(
     optimizeHomeLcp = false,
     paintedCount = 0,
 }: SnapListProps) {
-  const { comments, loadNextPage, isLoading, hasMore, hasFetchedOnce, loadError, refresh, refreshComment } = data
+  const { comments, loadNextPage, isLoading, hasMore, hasFetchedOnce, loadError, retry, refresh, refreshComment } = data
   // Older data sources (useComments, useProfileSnaps) don't track this yet —
   // fall back to the previous "!hasMore means done" inference for them.
   const fetchComplete = hasFetchedOnce ?? !hasMore;
@@ -341,6 +344,17 @@ export default function SnapList(
     );
   }
 
+  if (!isLoading && loadError && comments.length === 0) {
+    return (
+      <Box textAlign="center" mt={8} color="gray.500">
+        <Text fontSize="lg" mb={3}>Couldn&apos;t load snaps.</Text>
+        <Button size="sm" variant="outline" onClick={() => (retry ?? loadNextPageRef.current)()}>
+          Tap to retry
+        </Button>
+      </Box>
+    );
+  }
+
   if (!isLoading && fetchComplete && comments.length === 0) {
     return (
       <Box textAlign="center" mt={8} color="gray.500">
@@ -441,7 +455,7 @@ export default function SnapList(
       {hasMore && (
         <Box ref={sentinelRef} display="flex" justifyContent="center" alignItems="center" py={5}>
           {loadError && !isLoading ? (
-            <Button size="sm" variant="outline" onClick={() => loadNextPageRef.current()}>
+            <Button size="sm" variant="outline" onClick={() => (retry ?? loadNextPageRef.current)()}>
               Couldn&apos;t load more snaps. Tap to retry
             </Button>
           ) : (

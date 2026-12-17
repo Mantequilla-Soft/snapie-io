@@ -2,8 +2,10 @@ import HiveClient from '@/lib/hive/hiveclient';
 import { ExtendedComment } from '@/hooks/useComments';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
 import { parseHiveDate } from '@/lib/utils/hiveTimestamp';
-import { fetchResurrectionCandidates } from './contentResurrection';
+import { peekResurrectionCandidates } from './contentResurrection';
+import { createSwrCache } from './swrCache';
 import { interleaveCandidates } from './interleave';
+import { withoutMutedAuthors } from './servedMutes';
 
 // How often a resurrected item shows up in the ranked pool — wide on
 // purpose. This should read as a rare, delightful surprise, not a pattern
@@ -106,19 +108,13 @@ export function rankForYouCandidates(
     return scoreAndWindowCandidates(items, limit, mutedAuthors, now);
 }
 
-interface CacheEntry<T> {
-    expiresAt: number;
-    promise: Promise<T>;
-}
-
 // Module-level caches shared by every request in this process — one Hive walk
 // serves every visitor for the TTL window instead of one walk per request.
-// Reset on every deploy (pm2 restart clears module state); that's fine, it
-// just recomputes on the next request.
+// Stale-while-revalidate (see swrCache.ts): past the TTL the old pool is
+// still served while one rebuild runs behind it, so no visitor waits on the
+// ~12 s raw walk except right after a deploy, and warmDiscoveryPools()
+// (lib/discovery/warmup.ts) covers that at boot.
 const CACHE_TTL_MS = 2 * 60 * 1000;
-let rawPoolCache: CacheEntry<ExtendedComment[]> | null = null;
-let rankedCache: CacheEntry<ExtendedComment[]> | null = null;
-let forYouCache: CacheEntry<ExtendedComment[]> | null = null;
 
 // Exported: contentResurrection.ts's dormant-container walk targets the
 // same container author, just much further back in time.
@@ -193,28 +189,30 @@ async function fetchRawSnapPool(): Promise<ExtendedComment[]> {
  *  cached Hive walk instead of paying for its own, when it wants the
  *  unrestricted (no community-tag filter) version of this same data. */
 export function getRawSnapPool(): Promise<ExtendedComment[]> {
-    const now = Date.now();
-    if (!rawPoolCache || rawPoolCache.expiresAt < now) {
-        rawPoolCache = { expiresAt: now + CACHE_TTL_MS, promise: fetchRawSnapPool() };
-    }
-    return rawPoolCache.promise;
+    return rawPoolCache.get('all');
 }
 
 async function fetchRankedTrendingPool(): Promise<ExtendedComment[]> {
-    const [pool, mutedList, resurrected] = await Promise.all([
+    // Resurrection is a sprinkle (see contentResurrection.ts) whose build
+    // takes tens of seconds; never hold the pool for it. Whatever it last
+    // produced is used, and the first build lands in a later pool.
+    const resurrected = peekResurrectionCandidates();
+    const [pool, mutedList] = await Promise.all([
         getRawSnapPool(),
         mutedAccountsManager.getMutedList(),
-        fetchResurrectionCandidates(),
     ]);
     const ranked = rankSnapCandidates(pool, RANKED_POOL_SIZE, mutedList);
     return interleaveCandidates(ranked, resurrected, RESURRECTION_INTERLEAVE_EVERY_N);
 }
 
 async function fetchRankedForYouPool(): Promise<ExtendedComment[]> {
-    const [pool, mutedList, resurrected] = await Promise.all([
+    // Resurrection is a sprinkle (see contentResurrection.ts) whose build
+    // takes tens of seconds; never hold the pool for it. Whatever it last
+    // produced is used, and the first build lands in a later pool.
+    const resurrected = peekResurrectionCandidates();
+    const [pool, mutedList] = await Promise.all([
         getRawSnapPool(),
         mutedAccountsManager.getMutedList(),
-        fetchResurrectionCandidates(),
     ]);
     const communityOnly = pool.filter(isSnapieCommunityPost);
     const ranked = rankForYouCandidates(communityOnly, RANKED_POOL_SIZE, mutedList);
@@ -225,6 +223,10 @@ async function fetchRankedForYouPool(): Promise<ExtendedComment[]> {
     const resurrectedInCommunity = resurrected.filter(isSnapieCommunityPost);
     return interleaveCandidates(ranked, resurrectedInCommunity, RESURRECTION_INTERLEAVE_EVERY_N);
 }
+
+const rawPoolCache = createSwrCache<'all', ExtendedComment[]>(() => fetchRawSnapPool(), { name: 'snapRaw', ttlMs: CACHE_TTL_MS });
+const rankedCache = createSwrCache<'all', ExtendedComment[]>(() => fetchRankedTrendingPool(), { name: 'snapTrending', ttlMs: CACHE_TTL_MS });
+const forYouCache = createSwrCache<'all', ExtendedComment[]>(() => fetchRankedForYouPool(), { name: 'snapForYou', ttlMs: CACHE_TTL_MS });
 
 /** Cached, ranked pool of trending-snap candidates. `limit`/`offset` only
  *  slice the already-ranked cached pool — they don't change how much of Hive
@@ -238,15 +240,9 @@ async function fetchRankedForYouPool(): Promise<ExtendedComment[]> {
  *  excludes community-wide mutes via rankSnapCandidates/rankForYouCandidates
  *  above; this only adds the extra, per-viewer layer on top. */
 export async function fetchTrendingSnapCandidates(limit: number, offset: number = 0, username?: string): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
-    const now = Date.now();
-    if (!rankedCache || rankedCache.expiresAt < now) {
-        rankedCache = { expiresAt: now + CACHE_TTL_MS, promise: fetchRankedTrendingPool() };
-    }
-    let pool = await rankedCache.promise;
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(item => !personalMuted.has(item.author.toLowerCase()));
-    }
+    let pool = await rankedCache.get('all');
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
     return {
         items: pool.slice(offset, offset + limit),
         hasMore: offset + limit < pool.length,
@@ -259,15 +255,9 @@ export async function fetchTrendingSnapCandidates(limit: number, offset: number 
  *  ordered instead of chronological. Personal-mute handling mirrors
  *  fetchTrendingSnapCandidates above. */
 export async function fetchForYouSnapCandidates(limit: number, offset: number = 0, username?: string): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
-    const now = Date.now();
-    if (!forYouCache || forYouCache.expiresAt < now) {
-        forYouCache = { expiresAt: now + CACHE_TTL_MS, promise: fetchRankedForYouPool() };
-    }
-    let pool = await forYouCache.promise;
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(item => !personalMuted.has(item.author.toLowerCase()));
-    }
+    let pool = await forYouCache.get('all');
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
     return {
         items: pool.slice(offset, offset + limit),
         hasMore: offset + limit < pool.length,
