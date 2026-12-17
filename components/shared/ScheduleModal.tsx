@@ -3,11 +3,11 @@ import {
   Modal, ModalOverlay, ModalContent, ModalHeader, ModalBody, ModalFooter, ModalCloseButton,
   Button, FormControl, FormLabel, FormHelperText, Input, VStack, HStack, Text, Spinner, Box, useToast,
 } from '@chakra-ui/react';
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
-  cancelScheduledSnap, checkSchedulerGrant, grantSchedulerAuthority, listScheduledSnaps, scheduleSnap,
-  type SchedulerGrant, type ScheduledPostView,
+  checkSchedulerGrant, grantSchedulerAuthority, scheduleSnap, type SchedulerGrant,
 } from '@/lib/scheduledPosts/client';
+import ScheduledPostsList from '@/components/shared/ScheduledPostsList';
 import type { HiveOp } from '@/lib/scheduledPosts/validate';
 
 interface ScheduleModalProps {
@@ -35,20 +35,6 @@ function defaultPublishTime(): string {
   return toLocalInputValue(d);
 }
 
-function preview(p: ScheduledPostView): string {
-  if (p.title) return p.title;
-  const text = p.body.replace(/!\[[^\]]*\]\([^)]*\)/g, '🖼').replace(/\s+/g, ' ').trim();
-  return text.length > 90 ? `${text.slice(0, 90)}…` : text || '(media only)';
-}
-
-const STATUS_LABEL: Record<ScheduledPostView['status'], string> = {
-  pending: 'Scheduled',
-  publishing: 'Publishing…',
-  published: 'Published',
-  failed: 'Failed',
-  cancelled: 'Cancelled',
-};
-
 export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username, buildOperations, onScheduled }: ScheduleModalProps) {
   const toast = useToast();
   const noun = kind === 'post' ? 'post' : 'snap';
@@ -57,12 +43,7 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
   const [granting, setGranting] = useState(false);
   const [publishAt, setPublishAt] = useState(defaultPublishTime);
   const [submitting, setSubmitting] = useState(false);
-  const [posts, setPosts] = useState<ScheduledPostView[]>([]);
   const [isSnapieMode, setIsSnapieMode] = useState(false);
-
-  const refreshPosts = useCallback(async () => {
-    setPosts(await listScheduledSnaps(username));
-  }, [username]);
 
   useEffect(() => {
     if (!isOpen) return;
@@ -75,11 +56,10 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
       .then(g => {
         if (cancelled) return;
         setGrant(g);
-        if (g.granted) void refreshPosts();
       })
       .catch(() => { if (!cancelled) setGrantError('Could not read your account from Hive. Try again in a moment.'); });
     return () => { cancelled = true; };
-  }, [isOpen, username, refreshPosts]);
+  }, [isOpen, username]);
 
   async function handleGrant() {
     if (!grant) return;
@@ -89,7 +69,6 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
       const ok = await grantSchedulerAuthority(username, grant);
       if (ok) {
         setGrant({ ...grant, granted: true });
-        void refreshPosts();
         toast({ title: 'Scheduling enabled', status: 'success', duration: 3000 });
       } else {
         setGrantError('The approval went through but Hive has not shown it yet. Close this and try again in a minute.');
@@ -124,19 +103,9 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
     }
   }
 
-  async function handleCancel(id: string) {
-    if (await cancelScheduledSnap(username, id)) {
-      setPosts(prev => prev.map(p => (p.id === id ? { ...p, status: 'cancelled' } : p)));
-    } else {
-      toast({ title: 'That one is already publishing and can no longer be cancelled.', status: 'warning', duration: 4000 });
-      void refreshPosts();
-    }
-  }
-
   const now = Date.now();
   const minValue = toLocalInputValue(new Date(now + 3 * 60 * 1000));
   const maxValue = toLocalInputValue(new Date(now + 30 * 24 * 60 * 60 * 1000));
-  const visiblePosts = posts.filter(p => p.status !== 'cancelled');
 
   return (
     <Modal isOpen={isOpen} onClose={onClose} size="md" isCentered scrollBehavior="inside">
@@ -188,30 +157,7 @@ export default function ScheduleModal({ kind = 'snap', isOpen, onClose, username
                 <FormHelperText>Your local time. Up to 30 days ahead.</FormHelperText>
               </FormControl>
 
-              {visiblePosts.length > 0 && (
-                <Box>
-                  <Text fontSize="sm" fontWeight={600} mb={2}>Your scheduled snaps and posts</Text>
-                  <VStack align="stretch" spacing={2}>
-                    {visiblePosts.map(p => (
-                      <HStack key={p.id} borderWidth="1px" borderColor="border" borderRadius="md" p={2} align="start" spacing={3}>
-                        <Box flex="1" minW={0}>
-                          <Text fontSize="sm" noOfLines={2}>{p.kind === 'post' && <Text as="span" fontWeight={600}>Post · </Text>}{preview(p)}</Text>
-                          <Text fontSize="xs" color={p.status === 'failed' ? 'red.400' : 'overlay.600'}>
-                            {STATUS_LABEL[p.status]} · {new Date(p.publishAt).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-                            {p.status === 'failed' && p.lastError === 'scheduler_not_authorized' && ' · posting authority was removed'}
-                          </Text>
-                        </Box>
-                        {p.status === 'pending' && (
-                          <Button size="xs" variant="ghost" onClick={() => handleCancel(p.id)}>Cancel</Button>
-                        )}
-                        {p.status === 'published' && (
-                          <Button size="xs" variant="ghost" as="a" href={`/@${username}/${p.permlink}`}>View</Button>
-                        )}
-                      </HStack>
-                    ))}
-                  </VStack>
-                </Box>
-              )}
+              <ScheduledPostsList username={username} variant="compact" />
             </VStack>
           )}
 

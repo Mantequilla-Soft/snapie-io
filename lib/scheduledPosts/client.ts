@@ -64,11 +64,13 @@ export async function scheduleSnap(username: string, operations: HiveOp[], publi
   return data.post as ScheduledPostView;
 }
 
-export async function listScheduledSnaps(username: string): Promise<ScheduledPostView[]> {
+/** The user's scheduled items, or null when they could not be loaded
+ *  (no session, network or server error) — distinct from "none". */
+export async function listScheduledSnaps(username: string): Promise<ScheduledPostView[] | null> {
   const res = await authenticatedFetch(username, '/api/scheduled-posts', { method: 'GET' }, { silent: true });
-  if (!res?.ok) return [];
-  const data = await res.json().catch(() => ({}));
-  return (data.posts ?? []) as ScheduledPostView[];
+  if (!res?.ok) return null;
+  const data = await res.json().catch(() => null);
+  return Array.isArray(data?.posts) ? (data.posts as ScheduledPostView[]) : null;
 }
 
 export async function cancelScheduledSnap(username: string, id: string): Promise<boolean> {
