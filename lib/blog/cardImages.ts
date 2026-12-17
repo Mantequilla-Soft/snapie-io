@@ -33,6 +33,26 @@ export function blogFeedKey(input: {
   return source;
 }
 
+/** Which viewer the blog list's posts were loaded for. */
+export interface BlogViewerEpoch {
+  viewer: string | null;
+  epoch: number;
+}
+
+/**
+ * Bumps `epoch` when the viewer changes from one known account to another
+ * account or to logged out. Posts are stored already filtered by the
+ * viewer's personal mutes (in the page, and for warm For You on the server
+ * too), so they describe that viewer only and must be reloaded then. The
+ * first resolution after load (no viewer → a viewer) does not bump it: the
+ * seed is the logged-out page, and keeping it is what keeps first load fast.
+ */
+export function nextBlogViewerEpoch(prev: BlogViewerEpoch, viewer: string | null | undefined): BlogViewerEpoch {
+  const next = viewer || null;
+  if (next === prev.viewer) return prev;
+  return { viewer: next, epoch: prev.viewer === null ? prev.epoch : prev.epoch + 1 };
+}
+
 /**
  * True when the server seed is the page the client is about to show, so
  * the mount effect must not wipe it and refetch page 1.

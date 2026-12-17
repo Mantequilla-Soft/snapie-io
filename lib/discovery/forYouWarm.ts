@@ -5,6 +5,7 @@ import { matchTagsToCategories } from './tagKeywordMatch';
 import { peekResurrectionCandidates } from './contentResurrection';
 import { mutedAccountsManager } from '@/lib/hive/muted-accounts';
 import { createSwrCache } from './swrCache';
+import { withoutMutedAuthors } from './servedMutes';
 
 // A resurrected item doesn't need to match the requester's interest tags —
 // same relaxation as the community-content backfill below (neither is
@@ -163,10 +164,8 @@ export async function fetchWarmForYouCandidates(
 ): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
     let pool = await cache.get(tags);
 
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(item => !personalMuted.has(item.author.toLowerCase()));
-    }
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
 
     return {
         items: pool.slice(offset, offset + limit),

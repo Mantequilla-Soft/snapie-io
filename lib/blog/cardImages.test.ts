@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blogCardImageUrls, blogEffectiveSource, blogFeedKey, firstBlogCardImage, parseBlogMetadata, shouldKeepBlogSeed } from './cardImages';
+import { blogCardImageUrls, blogEffectiveSource, blogFeedKey, nextBlogViewerEpoch, firstBlogCardImage, parseBlogMetadata, shouldKeepBlogSeed } from './cardImages';
 
 describe('shouldKeepBlogSeed', () => {
   it('keeps the logged-out default feed', () => {
@@ -82,5 +82,25 @@ describe('blogFeedKey', () => {
   it('keys Following by viewer', () => {
     expect(blogFeedKey({ feedSource: 'following', interestTags: [], viewer: 'meno' })).toBe('following:meno');
     expect(blogFeedKey({ feedSource: 'following', interestTags: [] })).toBe('following:');
+  });
+});
+
+describe('nextBlogViewerEpoch', () => {
+  const start = { viewer: null, epoch: 0 };
+
+  it('does not bump when auth first resolves', () => {
+    expect(nextBlogViewerEpoch(start, 'meno')).toEqual({ viewer: 'meno', epoch: 0 });
+    expect(nextBlogViewerEpoch(start, undefined)).toBe(start);
+  });
+
+  it('bumps on logout and on an account switch', () => {
+    const meno = { viewer: 'meno', epoch: 0 };
+    expect(nextBlogViewerEpoch(meno, null)).toEqual({ viewer: null, epoch: 1 });
+    expect(nextBlogViewerEpoch(meno, 'other')).toEqual({ viewer: 'other', epoch: 1 });
+  });
+
+  it('keeps the same object when nothing changed', () => {
+    const meno = { viewer: 'meno', epoch: 2 };
+    expect(nextBlogViewerEpoch(meno, 'meno')).toBe(meno);
   });
 });

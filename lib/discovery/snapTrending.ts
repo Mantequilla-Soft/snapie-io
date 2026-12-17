@@ -5,6 +5,7 @@ import { parseHiveDate } from '@/lib/utils/hiveTimestamp';
 import { peekResurrectionCandidates } from './contentResurrection';
 import { createSwrCache } from './swrCache';
 import { interleaveCandidates } from './interleave';
+import { withoutMutedAuthors } from './servedMutes';
 
 // How often a resurrected item shows up in the ranked pool — wide on
 // purpose. This should read as a rare, delightful surprise, not a pattern
@@ -240,10 +241,8 @@ const forYouCache = createSwrCache<'all', ExtendedComment[]>(() => fetchRankedFo
  *  above; this only adds the extra, per-viewer layer on top. */
 export async function fetchTrendingSnapCandidates(limit: number, offset: number = 0, username?: string): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
     let pool = await rankedCache.get('all');
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(item => !personalMuted.has(item.author.toLowerCase()));
-    }
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
     return {
         items: pool.slice(offset, offset + limit),
         hasMore: offset + limit < pool.length,
@@ -257,10 +256,8 @@ export async function fetchTrendingSnapCandidates(limit: number, offset: number 
  *  fetchTrendingSnapCandidates above. */
 export async function fetchForYouSnapCandidates(limit: number, offset: number = 0, username?: string): Promise<{ items: ExtendedComment[]; hasMore: boolean }> {
     let pool = await forYouCache.get('all');
-    if (username) {
-        const personalMuted = await mutedAccountsManager.getMutedList(username);
-        pool = pool.filter(item => !personalMuted.has(item.author.toLowerCase()));
-    }
+    // Community mutes too, not only the viewer's: see withoutMutedAuthors.
+    pool = await withoutMutedAuthors(pool, username);
     return {
         items: pool.slice(offset, offset + limit),
         hasMore: offset + limit < pool.length,
