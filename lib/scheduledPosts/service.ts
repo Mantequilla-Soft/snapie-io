@@ -1,6 +1,7 @@
 import { connectDB } from '@/lib/db/mongodb';
 import { ScheduledPost, type IScheduledPost } from '@/lib/db/models/ScheduledPost';
 import HiveClient from '@/lib/hive/hiveclient';
+import { getContentOrNull } from '@/lib/hive/getContent';
 import { getSchedulerAccount, hasGrantedScheduler, type PostingAuthority } from './authority';
 import { PermanentPublishError, runDuePosts, type PublisherDeps, type RunSummary } from './publisher';
 import { MAX_PENDING_PER_USER, SNAPS_CONTAINER_AUTHOR, validateScheduledSnap, type HiveOp } from './validate';
@@ -171,8 +172,7 @@ export async function publishDueScheduledPosts(): Promise<RunSummary> {
     },
     getPostingAuthority,
     async contentExists(author, permlink) {
-      const content = await HiveClient.database.call('get_content', [author, permlink]);
-      return Boolean(content?.author);
+      return Boolean(await getContentOrNull(author, permlink));
     },
     async getContainerPermlink() {
       const beforeDate = new Date().toISOString().split('.')[0];

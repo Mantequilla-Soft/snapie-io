@@ -16,6 +16,7 @@
  *     it has used MAX_ATTEMPTS; then mark it failed with the error. A
  *     PermanentPublishError (the signer refused it) fails it at once.
  */
+import { describeRpcError } from '@/lib/hive/rpcError';
 import { hasGrantedScheduler, type PostingAuthority } from './authority';
 import { isSnap, withContainer, type HiveOp } from './validate';
 
@@ -62,7 +63,7 @@ export interface RunSummary {
 }
 
 function errorMessage(err: unknown): string {
-  const msg = err instanceof Error ? err.message : String(err);
+  const msg = describeRpcError(err);
   return msg.slice(0, 500);
 }
 
