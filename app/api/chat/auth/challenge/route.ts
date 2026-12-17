@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { randomUUID } from 'crypto';
 import { connectDB } from '@/lib/db/mongodb';
 import { Challenge } from '@/lib/db/models/Challenge';
+import { challengeFor } from '@/lib/chat/challenge';
 
 export async function POST(req: NextRequest) {
   try {
@@ -15,7 +16,8 @@ export async function POST(req: NextRequest) {
     }
 
     await connectDB();
-    const nonce = randomUUID();
+    // Names the account it is for; see lib/chat/challenge.ts for why.
+    const nonce = challengeFor(normalizedUser, randomUUID());
     await Challenge.create({ nonce, username: normalizedUser });
 
     return NextResponse.json({ challenge: nonce });

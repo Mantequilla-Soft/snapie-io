@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { connectDB } from '@/lib/db/mongodb';
 import { Challenge } from '@/lib/db/models/Challenge';
 import { verifyHiveSignature, signChatJWT } from '@/lib/chat/auth';
+import { isChallengeFor } from '@/lib/chat/challenge';
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,6 +19,12 @@ export async function POST(req: NextRequest) {
     // refused by name as well so that never depends on a node's answer.
     if (normalizedUser.startsWith('~')) {
       return NextResponse.json({ error: 'Signature verification failed' }, { status: 401 });
+    }
+
+    // Only challenges bound to this account (lib/chat/challenge.ts). Refuses
+    // the old bare-uuid format too, so no unbound signature can be replayed.
+    if (typeof challenge !== 'string' || !isChallengeFor(challenge, normalizedUser)) {
+      return NextResponse.json({ error: 'Invalid or expired challenge' }, { status: 401 });
     }
 
     await connectDB();
