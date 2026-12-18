@@ -451,7 +451,11 @@ const Snap = memo(({ comment, onOpen, setReply, setConversation, refreshComment,
                                     <div
                                         className={setConversation ? 'snap-body is-clickable' : 'snap-body'}
                                         dangerouslySetInnerHTML={{ __html: renderedText }}
-                                        onClick={setConversation ? handleConversation : undefined}
+                                        onClick={setConversation ? (e) => {
+                                            // Opening a spoiler must not also open the thread.
+                                            if ((e.target as HTMLElement).closest('summary')) return;
+                                            handleConversation();
+                                        } : undefined}
                                     />
                                 )}
                                 {showTranslate && (

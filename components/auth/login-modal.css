@@ -38,6 +38,32 @@
   margin-top: 1rem;
 }
 
+/* Votes: a corner card that leaves the rest of the page usable. */
+.hiveauth-waiting-overlay.is-corner {
+  inset: 12px 12px auto auto;
+  background: none;
+  backdrop-filter: none;
+  pointer-events: none;
+}
+
+.is-corner .hiveauth-waiting-modal {
+  pointer-events: auto;
+  width: 260px;
+  max-width: calc(100vw - 24px);
+  padding: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+}
+
+.is-corner .hiveauth-waiting-modal h3 {
+  margin: 6px 0;
+  font-size: 0.95rem;
+}
+
+.is-corner .hiveauth-waiting-modal p {
+  margin: 4px 0;
+  font-size: 0.8rem;
+}
+
 .hiveauth-spinner {
   width: 50px;
   height: 50px;
@@ -46,6 +72,12 @@
   border-top: 4px solid #4fd1c5;
   border-radius: 50%;
   animation: hiveauth-spin 1s linear infinite;
+}
+
+.is-corner .hiveauth-spinner {
+  width: 26px;
+  height: 26px;
+  border-width: 3px;
 }
 
 @keyframes hiveauth-spin {
