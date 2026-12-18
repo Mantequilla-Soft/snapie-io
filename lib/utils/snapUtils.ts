@@ -1,5 +1,6 @@
 import { Discussion } from "@hiveio/dhive";
 import { encodeMarkdownImageParentheses, extractMarkdownImages } from "@/lib/images/markdownImages";
+import { spoilerLineMask } from "@/lib/utils/spoilers";
 // Subpath import: the package root pulls the full markdown renderer into
 // every client bundle that uses snapUtils, including the home feed.
 import { canonicalSpeakAudioUrl } from "@snapie/renderer/speak-audio";
@@ -367,8 +368,15 @@ export const separateContent = (body: string) => {
   const textParts: string[] = [];
   const mediaParts: string[] = [];
   const lines = body.split("\n");
+  const inSpoiler = spoilerLineMask(lines);
 
-  lines.forEach((line: string) => {
+  lines.forEach((line: string, i: number) => {
+    // Media inside a spoiler stays with its text: lifted out, it would show
+    // in the open above the collapsed block.
+    if (inSpoiler[i]) {
+      textParts.push(line);
+      return;
+    }
     // Check if line contains markdown image, iframe, 3Speak URLs (watch or embed), YouTube URL, Instagram URL, Twitter/X URL, or 3Speak Audio URL
     // — but only as a bare URL, not as the target of a deliberately labeled
     // markdown link (see isLabeledMediaLink above).

@@ -15,7 +15,7 @@ interface HiveAuthContextValue {
   isWaiting: boolean;
   waitingMessage: string;
   waitingHint: string;
-  showWaiting: (msg?: string, hint?: string) => void;
+  showWaiting: (msg?: string, hint?: string, blocking?: boolean) => void;
   hideWaiting: () => void;
 }
 
@@ -27,6 +27,7 @@ export function HiveAuthProvider({ children }: { children: ReactNode }) {
   const [isWaiting, setIsWaiting] = useState(false);
   const [waitingMessage, setWaitingMessage] = useState('');
   const [waitingHint, setWaitingHint] = useState('');
+  const [isBlocking, setIsBlocking] = useState(true);
   // Populated once the HiveAuth server acks a pending challenge/sign request —
   // this `has://` payload is the deep link the mobile app auto-opens, and its
   // QR-encoded form is the only way to approve if this device's session never
@@ -37,9 +38,10 @@ export function HiveAuthProvider({ children }: { children: ReactNode }) {
   const [qr, setQr] = useState<{ payload: string; cancel: () => void } | null>(null);
 
   const showWaiting = useCallback(
-    (msg: string = 'Waiting for approval…', hint: string = '') => {
+    (msg: string = 'Waiting for approval…', hint: string = '', blocking: boolean = true) => {
       setWaitingMessage(msg);
       setWaitingHint(hint);
+      setIsBlocking(blocking);
       setIsWaiting(true);
     },
     [],
@@ -82,7 +84,11 @@ export function HiveAuthProvider({ children }: { children: ReactNode }) {
     >
       {children}
       {isWaiting && (
-        <div className="hiveauth-waiting-overlay">
+        // A QR code has to be scanned to continue, so it always takes the page.
+        <div
+          className={isBlocking || qr ? 'hiveauth-waiting-overlay' : 'hiveauth-waiting-overlay is-corner'}
+          role={isBlocking || qr ? undefined : 'status'}
+        >
           <div className="hiveauth-waiting-modal">
             {qr ? (
               <>

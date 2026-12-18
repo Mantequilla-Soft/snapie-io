@@ -7,14 +7,37 @@
 type OverlayState = {
   depth: number;
   suppressed: boolean;
+  tail: Promise<void>;
+  releaseActive: (() => void) | null;
 };
 
 const KEY = '__snapieApprovalOverlay';
 
 function state(): OverlayState {
   const g = globalThis as typeof globalThis & { [KEY]?: OverlayState };
-  if (!g[KEY]) g[KEY] = { depth: 0, suppressed: false };
+  if (!g[KEY]) g[KEY] = { depth: 0, suppressed: false, tail: Promise.resolve(), releaseActive: null };
   return g[KEY];
+}
+
+/**
+ * Wait until no other wallet request is open. The page stays usable while a
+ * vote is pending, so a second action can start before the first is approved;
+ * sending both to the wallet at once could lose one. Resolves to a release
+ * function. A dismissed request gives up its turn, so it cannot block others.
+ */
+export async function takeApprovalTurn(): Promise<() => void> {
+  const overlay = state();
+  const previous = overlay.tail;
+  let finish: () => void = () => {};
+  const held = new Promise<void>((resolve) => { finish = resolve; });
+  overlay.tail = previous.then(() => held);
+  await previous;
+  const release = () => {
+    if (overlay.releaseActive === release) overlay.releaseActive = null;
+    finish();
+  };
+  overlay.releaseActive = release;
+  return release;
 }
 
 /** Returns whether this request should show the overlay. */
@@ -37,7 +60,9 @@ export function endApproval(): boolean {
 
 /** Hide the overlay and ignore show requests until the current ones finish. */
 export function suppressApproval(): void {
-  state().suppressed = true;
+  const overlay = state();
+  overlay.suppressed = true;
+  overlay.releaseActive?.();
 }
 
 export function resetApprovalOverlayForTests(): void {

@@ -203,3 +203,15 @@ describe('MentionHighlightedTextarea insertion marker inside a mention', () => {
     expect(marker.parentElement!.textContent).toBe('@alice');
   });
 });
+
+describe('MentionHighlightedTextarea auto-grow', () => {
+  it('lets the backdrop size the box and removes the drag handle', () => {
+    const { container } = render(
+      createElement(MentionHighlightedTextarea, { autoGrowMaxH: '400px', defaultValue: 'hi' })
+    );
+    const backdrop = window.getComputedStyle(getBackdrop(container));
+    expect(backdrop.position).toBe('relative');
+    expect(backdrop.maxHeight).toBe('400px');
+    expect(window.getComputedStyle(container.querySelector('textarea')!).resize).toBe('none');
+  });
+});

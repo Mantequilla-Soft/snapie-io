@@ -9,7 +9,7 @@ import ImageUploader from './ImageUploader';
 import AudioRecorder from './AudioRecorder';
 import { IGif } from '@giphy/js-types';
 import { CloseIcon } from '@chakra-ui/icons';
-import { FaImage, FaVideo, FaMicrophone, FaSmile, FaRegClock } from 'react-icons/fa';
+import { FaImage, FaVideo, FaMicrophone, FaSmile, FaRegClock, FaEyeSlash } from 'react-icons/fa';
 import { MdGif } from 'react-icons/md';
 import { ALL_COMMON_EMOJIS, insertEmoji, getSelectionFromTextarea } from '@snapie/composer';
 import { Comment } from '@hiveio/dhive';
@@ -33,6 +33,7 @@ import {
     extractVideoIdFromEmbedUrl,
     bufferFileInMemory
 } from '@snapie/operations/video';
+import { insertSpoilerBlock } from '@/lib/utils/spoilers';
 import { pickVideoFile } from '@/lib/utils/pickVideoFile';
 import { blockedByQuota, isUploadLimitError, type UploadLimitInfo } from '@snapie/operations/limits';
 import { fetch3SpeakVideoQuota } from '@/lib/hive/client-functions';
@@ -184,6 +185,17 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
         el.dispatchEvent(new Event('input', { bubbles: true }));
         el.focus();
         requestAnimationFrame(() => el.setSelectionRange(result.cursorPosition, result.cursorPosition));
+    };
+
+    const handleSpoilerClick = () => {
+        const el = postBodyRef.current;
+        if (!el) return;
+        const result = insertSpoilerBlock(el.value, getSelectionFromTextarea(el));
+        el.value = result.text;
+        // See the resnap handler above.
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.focus();
+        requestAnimationFrame(() => el.setSelectionRange(result.selectionStart, result.selectionEnd));
     };
 
     // Whisper (speech-to-text) — same insert path as emoji: the textarea is
@@ -602,6 +614,7 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                 borderColor="surfaceBorder"
                 borderRadius="10px"
                 wrapperProps={{ minH: '92px' }}
+                autoGrowMaxH="min(400px, 50vh)"
                 // Room under the last line for the Whisper pill. All four sides
                 // spelled out (Chakra's px=4/py=2 defaults): the highlight
                 // backdrop only falls back to those when NO padding prop is set.
@@ -701,6 +714,16 @@ const SnapComposer = forwardRef<HTMLTextAreaElement, SnapComposerProps>(function
                         title={hasVideoInProgress ? 'Remove video to add a meme' : 'Add a meme'}
                     >
                         {isMemeUploading ? <Spinner size="xs" /> : <span className="feed-meme-mark">MEME</span>}
+                    </button>
+                    <button
+                        type="button"
+                        className="feed-tool-btn"
+                        onClick={handleSpoilerClick}
+                        disabled={!user || isLoading}
+                        aria-label="Spoiler"
+                        title="Hide text behind a spoiler"
+                    >
+                        <FaEyeSlash size={20} />
                     </button>
                     {canSchedule && (
                         <button

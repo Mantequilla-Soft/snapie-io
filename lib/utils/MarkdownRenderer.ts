@@ -8,6 +8,7 @@
 import { createHiveRenderer, HiveRendererContext, HiveRendererOptions } from '@snapie/renderer';
 import { rewriteHtmlImageSrcs } from '@/lib/images/markdownImages';
 import { applyPostImageLayout } from '@/lib/images/postImageLayout';
+import { renderWithSpoilers } from '@/lib/utils/spoilers';
 import type { ImageSizeMap } from '@/lib/images/imageDimensions.shared';
 
 // Custom configuration for Snapie.io
@@ -67,7 +68,7 @@ export default function markdownRenderer(
     // images with known dimensions, so the layout can reserve space and
     // phones get a smaller file.
     return applyPostImageLayout(
-        rewriteHtmlImageSrcs(render(markdown, context)),
+        rewriteHtmlImageSrcs(renderWithSpoilers(markdown, (part) => render(part, context))),
         options.imageDimensions,
         options.imageSizes,
     );
