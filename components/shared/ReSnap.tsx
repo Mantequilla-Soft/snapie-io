@@ -28,10 +28,10 @@ export default function ReSnap({ comment }: ReSnapProps) {
     // rendered markdown that can contain real links (mentions, URLs) — those
     // need to keep working on their own terms, not get swallowed by the
     // card's navigation. Bailing out whenever the click lands on (or inside)
-    // an <a> keeps both intents working without nesting an anchor inside
+    // an <a>, or on a spoiler's <summary>, keeps both intents working without nesting an anchor inside
     // another one, which the resulting HTML would otherwise do.
     function handleOpen(e: React.MouseEvent<HTMLDivElement>) {
-        if ((e.target as HTMLElement).closest('a')) return;
+        if ((e.target as HTMLElement).closest('a, summary')) return;
         router.push(`/@${comment.author}/${comment.permlink}`);
     }
     

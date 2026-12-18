@@ -125,6 +125,12 @@ export function setHiveAuthCallbacks(
   onComplete = complete;
 }
 
+/** Who would sign right now, to catch an account switch while a request waits. */
+function walletSession(): string {
+  const aioha = currentAioha();
+  return `${aioha?.getCurrentProvider() ?? ''}:${aioha?.getCurrentUser() ?? ''}`;
+}
+
 /**
  * Wrap an aioha operation with the transaction-approval overlay.
  *
@@ -133,17 +139,28 @@ export function setHiveAuthCallbacks(
  * is tailored to the current provider.
  *
  * `blocking: false` shows a small corner card instead of covering the page.
+ * `isDismissed` drops a request that was cancelled while waiting its turn.
  */
 export async function withTxApproval<T>(
   op: () => Promise<T>,
   title = 'Waiting for approval',
-  { blocking = true }: { blocking?: boolean } = {},
+  { blocking = true, isDismissed }: { blocking?: boolean; isDismissed?: () => boolean } = {},
 ): Promise<T> {
   if (typeof window !== 'undefined') await ensureAioha();
   const label = getCurrentProviderLabel();
   const hint = getCurrentProviderHint();
   const message = `${title} in ${label}…`;
+  const session = walletSession();
   const release = await takeApprovalTurn();
+  try {
+    if (isDismissed?.()) throw new SignDeclinedError();
+    if (walletSession() !== session) {
+      throw new Error('Your account changed before this was approved. Please try again.');
+    }
+  } catch (err) {
+    release();
+    throw err;
+  }
   if (beginApproval() && onWaiting) onWaiting(message, hint, blocking);
   try {
     return await op();
@@ -468,7 +485,7 @@ export async function signMessageWithAioha(
       }
       return 'ready';
     },
-    sign: () => withTxApproval(async () => {
+    sign: (isDismissed) => withTxApproval(async () => {
       let result: { success: boolean; result?: string; error?: unknown; message?: unknown; errorCode?: number };
       try {
         result = await currentAioha()!.signMessage(message, keyType);
@@ -491,7 +508,7 @@ export async function signMessageWithAioha(
         throw new Error('Sign returned empty result');
       }
       return { success: true as const, result: result.result };
-    }, overlayTitle),
+    }, overlayTitle, { isDismissed }),
   });
 }
 

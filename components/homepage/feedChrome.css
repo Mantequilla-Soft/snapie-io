@@ -253,6 +253,11 @@
   font-weight: 600;
 }
 
+.md-spoiler pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
 .md-spoiler[open] > summary {
   list-style-type: disclosure-open;
   margin-bottom: 0.5em;

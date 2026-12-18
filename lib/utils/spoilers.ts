@@ -8,24 +8,31 @@
  */
 const SPOILER_OPEN = /^ {0,3}>!\s*\[([^\]]+)\]\s*(.*)$/;
 const QUOTE_LINE = /^ {0,3}> ?(.*)$/;
-const CODE_FENCE = /^ {0,3}(`{3,}|~{3,})/;
+// Backtick fences may not have another backtick after them (that is inline code).
+const FENCE_OPEN = /^ {0,3}(`{3,}(?!.*`)|~{3,})/;
+const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})\s*$/;
 
 /** Marks which lines belong to a spoiler, so callers can walk a body line by line. */
 export function spoilerLineMask(lines: string[]): boolean[] {
   let inSpoiler = false;
   let fence: string | null = null;
   return lines.map((line) => {
-    if (!inSpoiler) {
-      const marker = line.match(CODE_FENCE)?.[1];
-      if (marker && (fence === null || marker.startsWith(fence))) {
-        fence = fence === null ? marker : null;
-        return false;
-      }
-      if (fence !== null) return false;
+    if (fence !== null) {
+      if (line.match(FENCE_CLOSE)?.[1].startsWith(fence)) fence = null;
+      return false;
     }
     inSpoiler = SPOILER_OPEN.test(line) || (inSpoiler && QUOTE_LINE.test(line));
+    if (!inSpoiler) fence = line.match(FENCE_OPEN)?.[1] ?? null;
     return inSpoiler;
   });
+}
+
+/** The body with spoiler lines blanked, for anything that shows content in the open. */
+export function withoutSpoilers(markdown: string): string {
+  if (!markdown.includes('>!')) return markdown;
+  const lines = markdown.split('\n');
+  const mask = spoilerLineMask(lines);
+  return lines.map((line, i) => (mask[i] ? '' : line)).join('\n');
 }
 
 function escapeHtml(text: string): string {
@@ -36,14 +43,19 @@ function escapeHtml(text: string): string {
     .replace(/"/g, '&quot;');
 }
 
-/**
- * Renders markdown with its spoiler blocks as collapsed <details> elements.
- * `render` must return sanitized HTML. Each piece is rendered on its own: the
- * Hive renderer drops a </details> written into the markdown, which would pull
- * everything after the spoiler into it. Titles are escaped, never rendered.
- */
-export function renderWithSpoilers(markdown: string, render: (markdown: string) => string): string {
-  if (!markdown.includes('>!')) return render(markdown);
+export interface SpoilerPiece {
+  /** Null for the ordinary text around spoilers. */
+  title: string | null;
+  markdown: string;
+}
+
+const LINK_DEFINITION = /^ {0,3}\[([^\]]+)\]:\s*\S.*$/;
+
+/** Splits a body into spoilers and the text around them, in order. Link
+ *  definitions are copied to the pieces that use them, since each piece is
+ *  rendered on its own. */
+export function splitSpoilers(markdown: string): SpoilerPiece[] {
+  if (!markdown.includes('>!')) return [{ title: null, markdown }];
   const lines = markdown.split(/\r?\n/);
   const mask = spoilerLineMask(lines);
   const pieces: { title: string | null; lines: string[] }[] = [{ title: null, lines: [] }];
@@ -56,13 +68,39 @@ export function renderWithSpoilers(markdown: string, render: (markdown: string) 
     else if (current.title !== null) pieces.push({ title: null, lines: [line] });
     else current.lines.push(line);
   });
-  if (pieces.length === 1) return render(markdown);
+  if (pieces.length === 1) return [{ title: null, markdown }];
 
+  const definitions = new Map<string, { line: string; piece: number }>();
+  pieces.forEach((piece, index) => {
+    for (const line of piece.lines) {
+      const label = line.match(LINK_DEFINITION)?.[1].toLowerCase();
+      if (label && !definitions.has(label)) definitions.set(label, { line, piece: index });
+    }
+  });
+
+  return pieces.map(({ title, lines: own }, index) => {
+    const body = own.join('\n');
+    const lower = body.toLowerCase();
+    const needed = Array.from(definitions)
+      .filter(([label, def]) => def.piece !== index && lower.includes(`[${label}]`))
+      .map(([, def]) => def.line);
+    return { title, markdown: needed.length ? `${body}\n\n${needed.join('\n')}` : body };
+  });
+}
+
+/**
+ * Renders markdown with its spoiler blocks as collapsed <details> elements.
+ * `render` must return sanitized HTML. Each piece is rendered on its own: the
+ * Hive renderer drops a </details> written into the markdown, which would pull
+ * everything after the spoiler into it. Titles are escaped, never rendered.
+ */
+export function renderWithSpoilers(markdown: string, render: (markdown: string) => string): string {
+  const pieces = splitSpoilers(markdown);
+  if (pieces.length === 1) return render(markdown);
   return pieces
-    .map(({ title, lines: own }) => {
-      const body = own.join('\n');
-      const html = body.trim() ? render(body) : '';
-      if (title === null) return html;
+    .map(({ title, markdown: body }) => {
+      if (title === null) return body.trim() ? render(body) : '';
+      const html = body.trim() ? renderWithSpoilers(body, render) : '';
       return `<details class="md-spoiler"><summary>${escapeHtml(title)}</summary>${html}</details>`;
     })
     .join('');
