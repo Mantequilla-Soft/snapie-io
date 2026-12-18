@@ -11,6 +11,10 @@ type OverlayState = {
   releaseActive: (() => void) | null;
 };
 
+/** How long a dismissed request keeps its turn if the wallet never answers.
+ *  Matches HiveAuth's own request timeout. */
+export const DISMISSED_TURN_MS = 60_000;
+
 const KEY = '__snapieApprovalOverlay';
 
 function state(): OverlayState {
@@ -23,7 +27,8 @@ function state(): OverlayState {
  * Wait until no other wallet request is open. The page stays usable while a
  * vote is pending, so a second action can start before the first is approved;
  * sending both to the wallet at once could lose one. Resolves to a release
- * function. A dismissed request gives up its turn, so it cannot block others.
+ * function. Dismissing the card does not cancel the wallet's request, so the
+ * turn is kept until the wallet answers, or DISMISSED_TURN_MS at most.
  */
 export async function takeApprovalTurn(): Promise<() => void> {
   const overlay = state();
@@ -62,7 +67,14 @@ export function endApproval(): boolean {
 export function suppressApproval(): void {
   const overlay = state();
   overlay.suppressed = true;
-  overlay.releaseActive?.();
+  const release = overlay.releaseActive;
+  if (!release) return;
+  setTimeout(() => {
+    if (overlay.releaseActive !== release) return;
+    // Given up on: let the next request show its own card.
+    overlay.suppressed = false;
+    release();
+  }, DISMISSED_TURN_MS);
 }
 
 export function resetApprovalOverlayForTests(): void {

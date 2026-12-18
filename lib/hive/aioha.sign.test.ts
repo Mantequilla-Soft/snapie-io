@@ -165,3 +165,51 @@ describe('signMessageWithAioha without Keychain', () => {
     expect(isWalletCoolingDown()).toBe(true);
   });
 });
+
+describe('requests waiting behind a pending vote', () => {
+  async function pendingVote(user: () => string = () => 'alice') {
+    let answerVote: (value: unknown) => void = () => {};
+    const instance = {
+      ...fakeAioha(),
+      getCurrentUser: user,
+      vote: vi.fn(() => new Promise((resolve) => { answerVote = resolve; })),
+    };
+    loadRealAioha.mockResolvedValue({ Aioha: function Aioha() { return instance; } });
+    (window as unknown as { hive_keychain?: object }).hive_keychain = { requestSignBuffer: () => {} };
+    const aioha = await import('./aioha');
+    const first = aioha.voteWithAioha('bob', 'one');
+    await vi.waitFor(() => expect(instance.vote).toHaveBeenCalledTimes(1));
+    return { aioha, instance, first, answerVote: () => answerVote({ success: true, result: 'tx' }) };
+  }
+  const tick = () => new Promise((resolve) => setTimeout(resolve, 20));
+
+  it('never sends a signature that was dismissed while it waited', async () => {
+    const { aioha, instance, first, answerVote } = await pendingVote();
+    const signing = aioha.signMessageWithAioha('challenge');
+    const rejected = expect(signing).rejects.toMatchObject({ code: 'user_cancel' });
+    await tick();
+    aioha.dismissHiveApproval();
+    await rejected;
+    answerVote();
+    await first;
+    await tick();
+    expect(instance.signMessage).not.toHaveBeenCalled();
+  });
+
+  it('refuses a queued vote after an account switch, and frees the queue', async () => {
+    let user = 'alice';
+    const { aioha, instance, first, answerVote } = await pendingVote(() => user);
+    const second = aioha.voteWithAioha('bob', 'two');
+    const rejected = expect(second).rejects.toThrow(/account changed/i);
+    await tick();
+    user = 'carol';
+    answerVote();
+    await first;
+    await rejected;
+    expect(instance.vote).toHaveBeenCalledTimes(1);
+    const third = aioha.voteWithAioha('bob', 'three');
+    await vi.waitFor(() => expect(instance.vote).toHaveBeenCalledTimes(2));
+    answerVote();
+    await third;
+  });
+});

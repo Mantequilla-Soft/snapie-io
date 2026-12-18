@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import markdownRenderer from './MarkdownRenderer';
 import { insertSpoilerBlock } from './spoilers';
-import { separateContent } from './snapUtils';
+import { extractHangoutUrls, extractHivePostUrls, separateContent, snapTextForMarkdown } from './snapUtils';
 
 function render(markdown: string) {
   const root = document.createElement('div');
@@ -49,6 +49,56 @@ describe('spoiler rendering', () => {
     expect(text).toContain('x.jpg');
     expect(media).not.toContain('x.jpg');
     expect(media).toContain('y.jpg');
+  });
+});
+
+describe('spoiler boundaries', () => {
+  const titles = (markdown: string) =>
+    Array.from(render(markdown).querySelectorAll('summary')).map((el) => el.textContent);
+
+  it('sees a code fence on the line that ends a spoiler', () => {
+    expect(titles('>! [A] hidden\n```\n>! [B] literal\n```')).toEqual(['A']);
+  });
+
+  it('does not close a code fence on a line with an info string', () => {
+    expect(titles('```\n```text\n>! [A] literal\n```')).toEqual([]);
+  });
+
+  it('finds a spoiler after a closed fence and after inline triple backticks', () => {
+    expect(titles('```\ncode\n```\n>! [A] x')).toEqual(['A']);
+    expect(titles('```inline```\n\n>! [A] x')).toEqual(['A']);
+  });
+
+  it('keeps a quote outside when the media line between them is lifted out', () => {
+    const { text, media } = separateContent('>! [A] hidden\n![x](https://example.org/a.jpg)\n> outside quote');
+    expect(media).toContain('a.jpg');
+    const root = render(text);
+    expect(root.querySelector('details')!.textContent).not.toContain('outside quote');
+    expect(root.textContent).toContain('outside quote');
+  });
+
+  it('resolves reference links defined in another piece', () => {
+    const root = render('[guide][g]\n\n>! [Secret] hidden\n\n[g]: https://example.org/guide');
+    expect(root.querySelector('a')!.getAttribute('href')).toBe('https://example.org/guide');
+    expect(root.querySelector('a')!.textContent).toBe('guide');
+  });
+});
+
+describe('preview cards and spoilers', () => {
+  const POST = 'https://peakd.com/@alice/hidden';
+  const ROOM = 'https://hangout.3speak.tv/room/secret-room';
+
+  it('makes no card for links in a spoiler and keeps them in its text', () => {
+    const body = `>! [Secret] ${POST}\n> ${ROOM}`;
+    expect(extractHivePostUrls(body)).toEqual([]);
+    expect(extractHangoutUrls(body)).toEqual([]);
+    expect(snapTextForMarkdown(body)).toBe(body);
+  });
+
+  it('still lifts the same link out of the open text only', () => {
+    const body = `>! [Secret] ${POST}\n\nsee ${POST}`;
+    expect(extractHivePostUrls(body)).toHaveLength(1);
+    expect(snapTextForMarkdown(body)).toBe(`>! [Secret] ${POST}\n\nsee`);
   });
 });
 
