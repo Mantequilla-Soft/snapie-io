@@ -25,6 +25,40 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-18',
+    date: '2026-12-18',
+    title: 'Vote without waiting, and better spoilers',
+    items: [
+      { type: 'improvement', text: 'When you vote with a wallet like Keychain, the approval message is now a small card in the corner, so you can keep scrolling instead of waiting on a dark screen.' },
+      { type: 'improvement', text: 'The snap box grows as you type, so long snaps no longer run under the buttons.' },
+      { type: 'feature', text: 'New spoiler button in the snap box: hide text until someone clicks to reveal it.' },
+      { type: 'fix', text: 'Spoilers in snaps and posts now stay closed until you open them, with their videos and link previews hidden inside.' },
+      { type: 'fix', text: 'If you cancel a wallet request and start another, the second one waits for the first to close, so neither gets lost.' },
+    ],
+  },
+  {
+    id: '2026-12-17',
+    date: '2026-12-17',
+    title: 'Schedule your snaps and posts',
+    items: [
+      { type: 'feature', text: 'Schedule a snap or a long post up to 30 days ahead. Use the clock button in the snap box, or Schedule next to Publish when writing a post.' },
+      { type: 'feature', text: 'Your own profile has a new Scheduled tab, visible only to you, where you can see what is coming up, cancel it, and check what was published.' },
+      { type: 'improvement', text: 'For You opens much faster on the home page and the blog, including right after an update.' },
+      { type: 'fix', text: 'When the Latest feed has trouble loading, the home page switches to snaps or offers a retry instead of staying on “Loading posts...”.' },
+      { type: 'fix', text: 'A tab left open during a Snapie update now reloads itself once instead of showing “Something went wrong”.' },
+      { type: 'fix', text: 'Sending a photo in chat no longer asks your wallet for an approval it did not need.' },
+    ],
+  },
+  {
+    id: '2026-12-15',
+    date: '2026-12-15',
+    title: 'Feeds that remember, and a privacy page',
+    items: [
+      { type: 'improvement', text: 'Switching between feed tabs keeps the posts you already loaded, and For You is prepared in the background so it opens right away.' },
+      { type: 'feature', text: 'New Privacy page, linked in the menu, explaining what Snapie stores and which services handle your data.' },
+    ],
+  },
+  {
     id: '2026-12-14',
     date: '2026-12-14',
     title: 'Faster photos',
