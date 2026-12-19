@@ -388,19 +388,90 @@ function headerOne(value: string | string[] | undefined): string | undefined {
     return value;
 }
 
+/** Late socket errors after a request has settled must not become an
+ *  unhandled 'error' event. Module level on purpose: see detach() below. */
+function ignoreLateError(): void {}
+
+/**
+ * Socket lookup pinned to the address we already checked. A second DNS
+ * lookup here would reopen a rebinding window.
+ *
+ * Built at module level, not inside defaultRequest: the socket keeps this
+ * function in its connect options for its whole life. A closure from
+ * defaultRequest's scope would share that scope's context, and with it the
+ * promise's `resolve` (so the finished image body) and the chunk list. In
+ * production, finished sockets stay reachable for a while (from timers and
+ * from the stack of an error React keeps per render), and every one of them
+ * then held a whole image: about 1 GB after a few hours, until the process
+ * ran out of heap.
+ */
+function pinnedLookup(address: ProxyAddress): http.RequestOptions['lookup'] {
+    const pinned = address.address;
+    const family = address.family;
+    return ((
+        _hostname: string,
+        options: LookupOptions | ((err: NodeJS.ErrnoException | null, address: string, family: number) => void),
+        callback?: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+    ) => {
+        if (typeof options === 'function') {
+            options(null, pinned, family);
+            return;
+        }
+        if (!callback) return;
+        if (options.all) {
+            callback(null, [{ address: pinned, family }]);
+            return;
+        }
+        callback(null, pinned, family);
+    }) as http.RequestOptions['lookup'];
+}
+
 function defaultRequest(target: URL, address: ProxyAddress, signal: AbortSignal): Promise<ProxyUpstream> {
     const lib = target.protocol === 'https:' ? https : http;
     const agent = new lib.Agent({ keepAlive: false });
 
     return new Promise((resolve, reject) => {
         let settled = false;
-        const finish = (fn: () => void) => {
+        let req: http.ClientRequest | undefined;
+        let res: http.IncomingMessage | undefined;
+        let chunks: Buffer[] = [];
+        let received = 0;
+        let status = 0;
+        let location: string | undefined;
+        let contentType: string | undefined;
+        let contentLength: number | null = null;
+
+        // Once settled, nothing Node keeps (the request, the response, the
+        // socket) may point back into this scope: it holds `resolve`, and
+        // through it the image. Remove our listeners and leave only a
+        // module-level no-op for late errors.
+        function detach(): void {
+            if (req) {
+                req.off('response', onResponse);
+                req.off('error', fail);
+                req.off('timeout', onTimeout);
+                req.on('error', ignoreLateError);
+            }
+            if (res) {
+                res.off('data', onData);
+                res.off('end', onEnd);
+                res.off('error', fail);
+                res.on('error', ignoreLateError);
+            }
+            req = undefined;
+            res = undefined;
+            chunks = [];
+        }
+
+        function finish(fn: () => void): void {
             if (settled) return;
             settled = true;
             agent.destroy();
+            detach();
             fn();
-        };
-        const fail = (err: unknown) => {
+        }
+
+        function fail(err: unknown): void {
             finish(() => {
                 if (err instanceof ImageProxyError) {
                     reject(err);
@@ -412,94 +483,67 @@ function defaultRequest(target: URL, address: ProxyAddress, signal: AbortSignal)
                 }
                 reject(new ImageProxyError(502, 'upstream-error'));
             });
-        };
+        }
 
-        const req = lib.request(
+        function onData(chunk: Buffer): void {
+            received += chunk.length;
+            if (received > MAX_IMAGE_BYTES) {
+                res?.destroy();
+                finish(() => reject(new ImageProxyError(413, 'too-large')));
+                return;
+            }
+            chunks.push(chunk);
+        }
+
+        function onEnd(): void {
+            // Redirects carry no body.
+            const body = status >= 300 && status < 400 ? Buffer.alloc(0) : Buffer.concat(chunks);
+            finish(() => resolve({ status, location, contentType, contentLength, body }));
+        }
+
+        function onResponse(incoming: http.IncomingMessage): void {
+            res = incoming;
+            status = incoming.statusCode ?? 0;
+            location = headerOne(incoming.headers.location);
+            contentType = headerOne(incoming.headers['content-type']);
+            const lengthHeader = headerOne(incoming.headers['content-length']);
+            contentLength = lengthHeader == null || lengthHeader === '' ? null : Number(lengthHeader);
+
+            if (contentLength != null && (!Number.isFinite(contentLength) || contentLength > MAX_IMAGE_BYTES)) {
+                incoming.destroy();
+                finish(() => reject(new ImageProxyError(413, 'too-large')));
+                return;
+            }
+
+            if (status >= 300 && status < 400) {
+                incoming.resume();
+            } else {
+                incoming.on('data', onData);
+            }
+            incoming.on('error', fail);
+            incoming.on('end', onEnd);
+        }
+
+        function onTimeout(): void {
+            req?.destroy(new ImageProxyError(504, 'timeout'));
+        }
+
+        req = lib.request(
             target,
             {
                 method: 'GET',
                 agent,
-                // Pin the socket to the address we already checked. A second
-                // DNS lookup here would reopen a rebinding window.
-                lookup: ((
-                    _hostname: string,
-                    options: LookupOptions | ((err: NodeJS.ErrnoException | null, address: string, family: number) => void),
-                    callback?: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
-                ) => {
-                    const pinned = address.address;
-                    const family = address.family;
-                    if (typeof options === 'function') {
-                        options(null, pinned, family);
-                        return;
-                    }
-                    if (!callback) return;
-                    if (options.all) {
-                        callback(null, [{ address: pinned, family }]);
-                        return;
-                    }
-                    callback(null, pinned, family);
-                }) as http.RequestOptions['lookup'],
+                lookup: pinnedLookup(address),
                 headers: {
                     Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.1',
                     'User-Agent': 'Mozilla/5.0 (compatible; SnapieImageProxy/1.0; +https://snapie.io)',
                 },
                 signal,
             },
-            (res) => {
-                const status = res.statusCode ?? 0;
-                const location = headerOne(res.headers.location);
-                const contentType = headerOne(res.headers['content-type']);
-                const lengthHeader = headerOne(res.headers['content-length']);
-                const contentLength = lengthHeader == null || lengthHeader === '' ? null : Number(lengthHeader);
-
-                if (contentLength != null && (!Number.isFinite(contentLength) || contentLength > MAX_IMAGE_BYTES)) {
-                    res.destroy();
-                    finish(() => reject(new ImageProxyError(413, 'too-large')));
-                    return;
-                }
-
-                if (status >= 300 && status < 400) {
-                    res.resume();
-                    res.on('error', fail);
-                    res.on('end', () => {
-                        finish(() => resolve({
-                            status,
-                            location,
-                            contentType,
-                            contentLength,
-                            body: Buffer.alloc(0),
-                        }));
-                    });
-                    return;
-                }
-
-                const chunks: Buffer[] = [];
-                let received = 0;
-                res.on('data', (chunk: Buffer) => {
-                    received += chunk.length;
-                    if (received > MAX_IMAGE_BYTES) {
-                        res.destroy();
-                        finish(() => reject(new ImageProxyError(413, 'too-large')));
-                        return;
-                    }
-                    chunks.push(chunk);
-                });
-                res.on('error', fail);
-                res.on('end', () => {
-                    finish(() => resolve({
-                        status,
-                        location,
-                        contentType,
-                        contentLength,
-                        body: Buffer.concat(chunks),
-                    }));
-                });
-            },
+            onResponse,
         );
 
-        req.setTimeout(TIMEOUT_MS, () => {
-            req.destroy(new ImageProxyError(504, 'timeout'));
-        });
+        req.setTimeout(TIMEOUT_MS, onTimeout);
         req.on('error', fail);
         req.end();
     });
