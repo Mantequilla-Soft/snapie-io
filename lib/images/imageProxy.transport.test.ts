@@ -3,6 +3,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import http from 'node:http';
 import https from 'node:https';
 import { lookup } from 'node:dns/promises';
+import { setFlagsFromString } from 'node:v8';
+import { runInNewContext } from 'node:vm';
 import { fetchProxiedImage, ImageProxyError } from './imageProxy';
 
 vi.mock('node:dns/promises', () => ({
@@ -188,4 +190,79 @@ describe('default image proxy transport', () => {
     await expect(fetchProxiedImage('http://cdn.example/slow.jpg')).rejects.toMatchObject({ code: 'timeout' });
   });
 
+  it('does not keep the image reachable from a request or socket that outlives the fetch', async () => {
+    // In production a finished request's socket can stay reachable for a
+    // while (from timers, and from the stack of an error React keeps per
+    // render). Keep the same objects alive here: the request, the response
+    // and the socket's pinned lookup. The image must still be collectable.
+    setFlagsFromString('--expose-gc');
+    const gc = runInNewContext('gc') as () => void;
+
+    // Over the 4 MB proxy cache limit, so the shared cache does not keep it.
+    const body = Buffer.concat([JPEG, Buffer.alloc(5 * 1024 * 1024)]);
+    const lingering: { lookup?: unknown; req?: EventEmitter; res?: EventEmitter } = {};
+    vi.mocked(http.request).mockImplementation(((
+      _target: URL,
+      options: { lookup?: unknown },
+      cb: (res: EventEmitter) => void,
+    ) => {
+      // Like node:http: setTimeout and the response callback are listeners.
+      const req = new EventEmitter() as EventEmitter & {
+        end: () => void;
+        destroy: (err?: Error) => void;
+        setTimeout: (ms: number, fn: () => void) => void;
+      };
+      req.setTimeout = (_ms, fn) => {
+        req.once('timeout', fn);
+      };
+      req.destroy = (err?: Error) => {
+        if (err) req.emit('error', err);
+      };
+      req.once('response', cb);
+      req.end = () => {
+        const res = new EventEmitter() as EventEmitter & {
+          statusCode: number;
+          headers: Record<string, string>;
+          destroy: () => void;
+          resume: () => void;
+        };
+        res.statusCode = 200;
+        res.headers = { 'content-type': 'image/jpeg', 'content-length': String(body.length) };
+        res.destroy = () => undefined;
+        res.resume = () => undefined;
+        lingering.req = req;
+        lingering.res = res;
+        queueMicrotask(() => {
+          req.emit('response', res);
+          res.emit('data', body.subarray(0, 1024 * 1024));
+          res.emit('data', body.subarray(1024 * 1024));
+          res.emit('end');
+        });
+      };
+      lingering.lookup = options.lookup;
+      return req;
+    }) as never);
+
+    let image: Awaited<ReturnType<typeof fetchProxiedImage>> | undefined =
+      await fetchProxiedImage('http://cdn.example/large.jpg');
+    expect(image.body.length).toBe(body.length);
+    const collected = new WeakRef(image.body);
+    image = undefined;
+    // The mock's call log holds the response callback; node:http does not
+    // keep it after 'response' fired. Only the lingering objects stay.
+    vi.mocked(http.request).mockClear();
+
+    // A WeakRef target survives the job that created it; collect after it.
+    await new Promise((done) => setImmediate(done));
+    gc();
+    await new Promise((done) => setImmediate(done));
+
+    expect(collected.deref()).toBeUndefined();
+    // Only the no-op late-error handler is left on the lingering objects.
+    expect(lingering.req?.listenerCount('error')).toBe(1);
+    expect(lingering.req?.listenerCount('timeout')).toBe(0);
+    expect(lingering.res?.listenerCount('data')).toBe(0);
+    expect(lingering.res?.listenerCount('end')).toBe(0);
+    expect(lingering.lookup).toBeTypeOf('function');
+  });
 });
