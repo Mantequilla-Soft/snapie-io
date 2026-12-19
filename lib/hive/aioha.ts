@@ -2,7 +2,7 @@
 import type { Aioha } from '@aioha/aioha';
 import { Asset, KeyTypes, Providers } from '@/lib/aioha/enums';
 import { loadRealAioha } from '@/lib/aioha/load-real';
-import { beginApproval, endApproval, suppressApproval } from '@/lib/hive/approvalOverlay';
+import { beginApproval, endApproval, suppressApproval, takeApprovalTurn } from '@/lib/hive/approvalOverlay';
 import { isMissingSignBuffer, waitForInjectedWallet } from '@/lib/hive/injectedWallet';
 import { SignDeclinedError, WalletMissingError, dismissWalletPrompt, isUserDecline, runWalletSign } from '@/lib/hive/walletSign';
 import { fetchHealthyNodes } from './hiveclient';
@@ -113,7 +113,7 @@ export function getCurrentProviderHint(): string {
 }
 
 // Overlay callback registration (set from HiveAuthProvider on mount).
-type WaitingCb = ((message: string, hint?: string) => void) | null;
+type WaitingCb = ((message: string, hint?: string, blocking?: boolean) => void) | null;
 let onWaiting: WaitingCb = null;
 let onComplete: (() => void) | null = null;
 
@@ -125,26 +125,48 @@ export function setHiveAuthCallbacks(
   onComplete = complete;
 }
 
+/** Who would sign right now, to catch an account switch while a request waits. */
+function walletSession(): string {
+  const aioha = currentAioha();
+  return `${aioha?.getCurrentProvider() ?? ''}:${aioha?.getCurrentUser() ?? ''}`;
+}
+
 /**
  * Wrap an aioha operation with the transaction-approval overlay.
  *
  * Unlike the original 3speak version, this fires for EVERY provider — not
  * just HiveAuth — so the user always sees what we're waiting on. The message
  * is tailored to the current provider.
+ *
+ * `blocking: false` shows a small corner card instead of covering the page.
+ * `isDismissed` drops a request that was cancelled while waiting its turn.
  */
 export async function withTxApproval<T>(
   op: () => Promise<T>,
   title = 'Waiting for approval',
+  { blocking = true, isDismissed }: { blocking?: boolean; isDismissed?: () => boolean } = {},
 ): Promise<T> {
   if (typeof window !== 'undefined') await ensureAioha();
   const label = getCurrentProviderLabel();
   const hint = getCurrentProviderHint();
   const message = `${title} in ${label}…`;
-  if (beginApproval() && onWaiting) onWaiting(message, hint);
+  const session = walletSession();
+  const release = await takeApprovalTurn();
+  try {
+    if (isDismissed?.()) throw new SignDeclinedError();
+    if (walletSession() !== session) {
+      throw new Error('Your account changed before this was approved. Please try again.');
+    }
+  } catch (err) {
+    release();
+    throw err;
+  }
+  if (beginApproval() && onWaiting) onWaiting(message, hint, blocking);
   try {
     return await op();
   } finally {
     if (endApproval() && onComplete) onComplete();
+    release();
   }
 }
 
@@ -237,7 +259,7 @@ export async function voteWithAioha(
     const result = await currentAioha()!.vote(author, permlink, weight);
     if (!result.success) throw new Error(result.error || 'Vote failed');
     return { success: true as const, result: result.result };
-  }, weight >= 0 ? 'Approve vote' : 'Approve downvote');
+  }, weight >= 0 ? 'Approve vote' : 'Approve downvote', { blocking: false });
 }
 
 export async function transferWithAioha(
@@ -463,7 +485,7 @@ export async function signMessageWithAioha(
       }
       return 'ready';
     },
-    sign: () => withTxApproval(async () => {
+    sign: (isDismissed) => withTxApproval(async () => {
       let result: { success: boolean; result?: string; error?: unknown; message?: unknown; errorCode?: number };
       try {
         result = await currentAioha()!.signMessage(message, keyType);
@@ -486,7 +508,7 @@ export async function signMessageWithAioha(
         throw new Error('Sign returned empty result');
       }
       return { success: true as const, result: result.result };
-    }, overlayTitle),
+    }, overlayTitle, { isDismissed }),
   });
 }
 

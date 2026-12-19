@@ -13,7 +13,6 @@ import UploadLimitNotice from '@/components/shared/UploadLimitNotice';
 import { useUploadQuota } from '@/hooks/useUploadQuota';
 import { MdGif } from 'react-icons/md';
 import markdownRenderer from '@/lib/utils/MarkdownRenderer';
-import { SpoilerComponent } from '@/lib/utils/SpoilerRenderer';
 import GiphySelector from '@/components/homepage/GiphySelector';
 import { IGif } from '@giphy/js-types';
 import { useDropzone } from 'react-dropzone';
@@ -35,38 +34,12 @@ import { insertEmoji, getSelectionFromTextarea } from '@snapie/composer';
 import { useWhisper } from '@/hooks/useWhisper';
 import WhisperPill from '@/components/shared/WhisperPill';
 
-// Preview Content Component with Spoiler Support
-type PreviewSegment =
-    | { type: 'html'; html: string }
-    | { type: 'spoiler'; title: string; content: string };
-
-const SPOILER_REGEX = />!\s*\[([^\]]+)\]\s*([\s\S]*?)(?=\n(?!>)|\n\n|$)/gm;
-
+// Same renderer as the published post, so spoilers preview as they will appear.
 const PreviewContent: FC<{ markdown: string; emojiOwner?: string }> = ({ markdown, emojiOwner }) => {
-    // Split into plain-markdown segments (sanitized via markdownRenderer -> DOMPurify)
-    // and spoiler segments (rendered as real React components). Spoiler title/content
-    // are never turned into an HTML string or assigned via element.innerHTML.
-    const segments = useMemo<PreviewSegment[]>(() => {
-        const parts: PreviewSegment[] = [];
-        const regex = new RegExp(SPOILER_REGEX);
-        let lastIndex = 0;
-        let match: RegExpExecArray | null;
-
-        while ((match = regex.exec(markdown)) !== null) {
-            const [full, title, content] = match;
-            if (match.index > lastIndex) {
-                const plain = markdown.slice(lastIndex, match.index);
-                parts.push({ type: 'html', html: markdownRenderer(plain, { defaultEmojiOwner: emojiOwner }) });
-            }
-            parts.push({ type: 'spoiler', title, content: content.trim() });
-            lastIndex = match.index + full.length;
-            if (match.index === regex.lastIndex) regex.lastIndex++;
-        }
-        if (lastIndex < markdown.length) {
-            parts.push({ type: 'html', html: markdownRenderer(markdown.slice(lastIndex), { defaultEmojiOwner: emojiOwner }) });
-        }
-        return parts;
-    }, [markdown, emojiOwner]);
+    const html = useMemo(
+        () => markdownRenderer(markdown, { defaultEmojiOwner: emojiOwner }),
+        [markdown, emojiOwner],
+    );
 
     return (
         <Box
@@ -181,15 +154,8 @@ const PreviewContent: FC<{ markdown: string; emojiOwner?: string }> = ({ markdow
                     marginBottom: '1em'
                 }
             }}
-        >
-            {segments.map((seg, i) =>
-                seg.type === 'spoiler' ? (
-                    <SpoilerComponent key={i} title={seg.title} content={seg.content} emojiOwner={emojiOwner} />
-                ) : (
-                    <Box key={i} as="span" dangerouslySetInnerHTML={{ __html: seg.html }} />
-                )
-            )}
-        </Box>
+            dangerouslySetInnerHTML={{ __html: html }}
+        />
     );
 };
 
@@ -230,7 +196,6 @@ const Editor: FC<EditorProps> = ({ markdown, setMarkdown, title, setTitle, hasht
     const readingTime = useMemo(() => getReadingTimeMinutes(wordCount), [wordCount]);
     const isMobile = useBreakpointValue({ base: true, sm: false }, { ssr: false });
     const [viewMode, setViewMode] = useState<'editor' | 'preview' | 'split'>(isMobile ? 'editor' : 'split');
-    const [spoilerStates, setSpoilerStates] = useState<{[key: string]: boolean}>({});
     const [isGiphyModalOpen, setGiphyModalOpen] = useState(false);
     const [isUploading, setIsUploading] = useState(false);
 

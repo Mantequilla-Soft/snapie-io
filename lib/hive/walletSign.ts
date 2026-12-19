@@ -119,12 +119,13 @@ export function resetWalletSignForTests(): void {
  * A second caller joins the in-flight attempt. After a decline, silent
  * callers fail without opening another prompt. The wallet lock is held
  * until `sign` settles, even if the user dismisses the overlay first, so
- * a queued request cannot open a second Keychain popup.
+ * a queued request cannot open a second Keychain popup. `sign` gets a check
+ * for that dismissal, for work that waits before it reaches the wallet.
  */
 export async function runWalletSign<T>(args: {
   silent?: boolean;
   prepare: () => Promise<'ready' | 'missing'>;
-  sign: () => Promise<T>;
+  sign: (isDismissed: () => boolean) => Promise<T>;
 }): Promise<T> {
   const gate = hub();
   if (gate.current) return gate.current as Promise<T>;
@@ -150,7 +151,7 @@ export async function runWalletSign<T>(args: {
 async function execute<T>(args: {
   silent?: boolean;
   prepare: () => Promise<'ready' | 'missing'>;
-  sign: () => Promise<T>;
+  sign: (isDismissed: () => boolean) => Promise<T>;
 }): Promise<T> {
   const gate = hub();
   await gate.idle;
@@ -171,9 +172,11 @@ async function execute<T>(args: {
   };
 
   let signStarted = false;
+  let wasDismissed = false;
   let unsubscribe = () => {};
   const dismissed = new Promise<never>((_, reject) => {
     unsubscribe = onWalletPromptDismiss(() => {
+      wasDismissed = true;
       reject(new SignDeclinedError());
     });
   });
@@ -185,7 +188,7 @@ async function execute<T>(args: {
     if (ready === 'missing') throw new WalletMissingError();
     signStarted = true;
     // Wrap so a synchronous throw from `sign` still releases the lock.
-    const signing = Promise.resolve().then(() => args.sign());
+    const signing = Promise.resolve().then(() => args.sign(() => wasDismissed));
     void signing.finally(release).catch(() => {});
     const value = await Promise.race([signing, dismissed]);
     clearSignDecline();

@@ -37,6 +37,10 @@ export interface MentionHighlightedTextareaProps extends Omit<TextareaProps, 'on
    *  used by Whisper dictation, when focus is on its button and the native
    *  caret is hidden. `listening` while recording, `writing` while waiting. */
   insertionMarker?: 'listening' | 'writing' | null;
+  /** Grow with the text up to this height, then scroll. Turns off the native
+   *  drag handle, which resizes only the invisible textarea and leaves the
+   *  visible text and the page layout behind. */
+  autoGrowMaxH?: BoxProps['maxH'];
 }
 
 const markerPulse = keyframes`0%,100%{opacity:1}50%{opacity:.25}`;
@@ -193,7 +197,7 @@ function renderSegments(
  */
 const MentionHighlightedTextarea = forwardRef<HTMLTextAreaElement, MentionHighlightedTextareaProps>(
   function MentionHighlightedTextarea(
-    { value, defaultValue, onChange, onKeyDown, onScroll, wrapperProps, insertionMarker = null, ...rest },
+    { value, defaultValue, onChange, onKeyDown, onScroll, wrapperProps, insertionMarker = null, autoGrowMaxH, ...rest },
     forwardedRef
   ) {
     const innerRef = useRef<HTMLTextAreaElement | null>(null);
@@ -393,8 +397,12 @@ const MentionHighlightedTextarea = forwardRef<HTMLTextAreaElement, MentionHighli
         <Box
           ref={backdropRef}
           aria-hidden
-          position="absolute"
-          inset={0}
+          // In flow when auto-growing: the backdrop holds the same text in
+          // the same metrics, so its height is the height the box needs, and
+          // the textarea (inset 0) follows the wrapper it stretches.
+          {...(autoGrowMaxH
+            ? { position: 'relative' as const, maxH: autoGrowMaxH }
+            : { position: 'absolute' as const, inset: 0 })}
           overflow="hidden"
           pointerEvents="none"
           whiteSpace="pre-wrap"
@@ -413,6 +421,7 @@ const MentionHighlightedTextarea = forwardRef<HTMLTextAreaElement, MentionHighli
         </Box>
         <Textarea
           {...rest}
+          {...(autoGrowMaxH ? { resize: 'none' as const } : {})}
           ref={innerRef}
           value={value}
           defaultValue={defaultValue}

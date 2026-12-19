@@ -237,6 +237,32 @@
   margin-bottom: 0;
 }
 
+/* Spoilers (lib/utils/spoilers.ts), in snaps, posts and the editor preview. */
+.md-spoiler {
+  margin: 0.5em 0;
+  padding: 0.5em 0.75em;
+  border: 1px solid var(--chakra-colors-border);
+  border-radius: 6px;
+  background: var(--chakra-colors-muted);
+}
+
+.md-spoiler > summary {
+  display: list-item;
+  list-style: disclosure-closed inside;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.md-spoiler pre {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+.md-spoiler[open] > summary {
+  list-style-type: disclosure-open;
+  margin-bottom: 0.5em;
+}
+
 .snap-translate {
   display: flex;
   align-items: center;
@@ -424,9 +450,10 @@
 .feed-tools {
   display: flex;
   align-items: center;
-  flex-shrink: 1;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   min-width: 0;
-  gap: 0.5rem;
+  gap: 0.25rem;
 }
 
 .feed-tool-btn,
@@ -454,8 +481,16 @@
   color: var(--chakra-colors-overlay-600);
   font-size: 14px;
   height: 32px;
+  /* Spread out when there is room, but never below the icon: padding here
+     used to squeeze the icons to zero width in a narrow column. */
+  flex: 1 1 32px;
   min-width: 32px;
-  padding: 8px 16px;
+  max-width: 68px;
+  padding: 0;
+}
+
+.feed-tool-btn > svg {
+  flex-shrink: 0;
 }
 
 .feed-tool-btn.is-active {
@@ -503,9 +538,9 @@
 @media (min-width: 48em) {
   .feed-tool-btn {
     height: 40px;
+    flex-basis: 40px;
     min-width: 40px;
     font-size: 16px;
-    padding: 12px 24px;
   }
 
   .feed-post-btn {

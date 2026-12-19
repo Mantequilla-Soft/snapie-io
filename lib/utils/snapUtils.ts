@@ -1,5 +1,6 @@
 import { Discussion } from "@hiveio/dhive";
 import { encodeMarkdownImageParentheses, extractMarkdownImages } from "@/lib/images/markdownImages";
+import { spoilerLineMask, withoutSpoilers } from "@/lib/utils/spoilers";
 // Subpath import: the package root pulls the full markdown renderer into
 // every client bundle that uses snapUtils, including the home feed.
 import { canonicalSpeakAudioUrl } from "@snapie/renderer/speak-audio";
@@ -367,8 +368,15 @@ export const separateContent = (body: string) => {
   const textParts: string[] = [];
   const mediaParts: string[] = [];
   const lines = body.split("\n");
+  const inSpoiler = spoilerLineMask(lines);
 
-  lines.forEach((line: string) => {
+  lines.forEach((line: string, i: number) => {
+    // Media inside a spoiler stays with its text: lifted out, it would show
+    // in the open above the collapsed block.
+    if (inSpoiler[i]) {
+      textParts.push(line);
+      return;
+    }
     // Check if line contains markdown image, iframe, 3Speak URLs (watch or embed), YouTube URL, Instagram URL, Twitter/X URL, or 3Speak Audio URL
     // — but only as a bare URL, not as the target of a deliberately labeled
     // markdown link (see isLabeledMediaLink above).
@@ -391,6 +399,9 @@ export const separateContent = (body: string) => {
       // Parentheses in a filename (`Screenshot%20(88).jpg`) must be encoded
       // before any `)`-terminated image regex sees the line.
       mediaParts.push(line.includes("![") ? encodeMarkdownImageParentheses(line) : line);
+      // This line ended a spoiler. Leave a gap, or a quote after it would join
+      // the spoiler once the line is gone.
+      if (inSpoiler[i - 1]) textParts.push("");
     } else {
       textParts.push(line);
     }
@@ -404,19 +415,14 @@ export const separateContent = (body: string) => {
  * Shared by the server HTML pass and the client card so both agree.
  */
 export function snapTextForMarkdown(body: string): string {
-  const source = body || "";
-  const { text } = separateContent(source);
-  let cleanText = text;
-  extractHivePostUrls(source).forEach(({ url }) => {
-    cleanText = cleanText.replace(url, "");
-  });
-  extractHangoutUrls(source).forEach((roomName) => {
-    cleanText = cleanText.replace(
-      new RegExp(`https?://hangout\\.3speak\\.tv/room/${roomName}`, "g"),
-      ""
-    );
-  });
-  return cleanText.trim();
+  const lines = separateContent(body || "").text.split("\n");
+  const inSpoiler = spoilerLineMask(lines);
+  return lines
+    .map((line, i) =>
+      inSpoiler[i] ? line : line.replace(hivePostUrlRegex(), "").replace(hangoutUrlRegex(), "")
+    )
+    .join("\n")
+    .trim();
 }
 
 /**
@@ -442,59 +448,48 @@ const removeLastUrlFromContent = (content: string): string => {
   return content;
 };
 
-/**
- * Extract Hive post URLs from content and return author/permlink pairs
- */
-export const extractHivePostUrls = (content: string): Array<{ url: string; author: string; permlink: string }> => {
-  const hiveFrontends = [
-    'peakd.com',
-    'ecency.com',
-    'hive.blog',
-    'hiveblog.io',
-    'leofinance.io',
-    '3speak.tv',
-    'd.tube',
-    'esteem.app',
-    'busy.org',
-    'snapie.io'
-  ];
-  
-  const results: Array<{ url: string; author: string; permlink: string }> = [];
-  
-  // Create pattern for all frontends
-  const frontendsPattern = hiveFrontends.map(domain => domain.replace('.', '\\.')).join('|');
-  
-  // Match Hive post URLs: https://frontend.com/category/@author/permlink or https://frontend.com/@author/permlink
-  // Also handles www. subdomain
-  const hiveUrlRegex = new RegExp(
-    `https?:\\/\\/(?:www\\.)?(${frontendsPattern})\\/((?:[^/\\s]+\\/)?@([a-z0-9.-]+)\\/([a-z0-9-]+))`,
+const HIVE_POST_FRONTENDS = [
+  'peakd.com',
+  'ecency.com',
+  'hive.blog',
+  'hiveblog.io',
+  'leofinance.io',
+  '3speak.tv',
+  'd.tube',
+  'esteem.app',
+  'busy.org',
+  'snapie.io'
+];
+
+/** Hive post URLs: https://frontend.com/category/@author/permlink or
+ *  https://frontend.com/@author/permlink, with or without www. */
+function hivePostUrlRegex(): RegExp {
+  const frontends = HIVE_POST_FRONTENDS.map(domain => domain.replace('.', '\\.')).join('|');
+  return new RegExp(
+    `https?:\\/\\/(?:www\\.)?(${frontends})\\/((?:[^/\\s]+\\/)?@([a-z0-9.-]+)\\/([a-z0-9-]+))`,
     'gi'
   );
-  
-  let match;
-  while ((match = hiveUrlRegex.exec(content)) !== null) {
-    const url = match[0];
-    const author = match[3];
-    const permlink = match[4];
-    
-    results.push({ url, author, permlink });
-  }
-  
-  return results;
-};
+}
+
+/** https://hangout.3speak.tv/room/<room-name> */
+function hangoutUrlRegex(): RegExp {
+  return /https?:\/\/hangout\.3speak\.tv\/room\/([\w-]+)/g;
+}
 
 /**
- * Extract hangout room names from snap content.
- * Matches: https://hangout.3speak.tv/room/<room-name>
+ * Extract Hive post URLs from content and return author/permlink pairs.
+ * Skips spoilers: these become preview cards, which would give them away.
  */
+export const extractHivePostUrls = (content: string): Array<{ url: string; author: string; permlink: string }> =>
+  Array.from(withoutSpoilers(content || "").matchAll(hivePostUrlRegex()), (match) => ({
+    url: match[0],
+    author: match[3],
+    permlink: match[4],
+  }));
+
+/** Extract hangout room names from snap content, skipping spoilers. */
 export function extractHangoutUrls(content: string): string[] {
-  const pattern = /https?:\/\/hangout\.3speak\.tv\/room\/([\w-]+)/g;
-  const results: string[] = [];
-  let match;
-  while ((match = pattern.exec(content)) !== null) {
-    results.push(match[1]);
-  }
-  return results;
+  return Array.from(withoutSpoilers(content || "").matchAll(hangoutUrlRegex()), (match) => match[1]);
 }
 
 /**
