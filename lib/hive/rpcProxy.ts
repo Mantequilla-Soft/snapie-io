@@ -146,7 +146,13 @@ export async function getHiveRpcNodes(fetchImpl: FetchLike = fetch): Promise<str
       BEACON_URL,
       { method: 'GET' },
       BEACON_TIMEOUT_MS,
-      async (res): Promise<unknown> => (res.ok ? res.json() : null),
+      async (res): Promise<unknown> => {
+        if (!res.ok) {
+          void res.body?.cancel().catch(() => {})
+          return null
+        }
+        return res.json()
+      },
     )
     const nodes = selectBeaconNodes(data)
     if (nodes) {

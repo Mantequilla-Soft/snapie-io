@@ -15,6 +15,7 @@ export async function GET(_req: NextRequest, props: { params: Promise<{ username
         );
 
         if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
             return NextResponse.json({ error: 'Not found.' }, { status: res.status });
         }
 

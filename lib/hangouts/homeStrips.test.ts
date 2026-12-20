@@ -62,4 +62,23 @@ describe('loadHomeFeedStrips', () => {
     }));
     await expect(loadHomeFeedStrips()).resolves.toEqual({ rooms: [], events: [] });
   });
+
+  it('cancels a non-OK body and still returns empty lists', async () => {
+    process.env.NEXT_PUBLIC_HANGOUTS_API_URL = 'https://hangouts.example';
+    let cancelled = 0;
+    vi.stubGlobal('fetch', vi.fn(async () => {
+      const stream = new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"error":"down"}'));
+        },
+        cancel() {
+          cancelled += 1;
+        },
+      });
+      return new Response(stream, { status: 503 });
+    }));
+    await expect(loadHomeFeedStrips()).resolves.toEqual({ rooms: [], events: [] });
+    await Promise.resolve();
+    expect(cancelled).toBe(2);
+  });
 });

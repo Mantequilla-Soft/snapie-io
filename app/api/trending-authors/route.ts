@@ -12,7 +12,10 @@ export async function GET(request: NextRequest) {
     const res = await fetch(`${SIDECAR_URL}/trending-authors?limit=${encodeURIComponent(limit)}`, {
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return NextResponse.json({ authors: [], warming: false }, { status: 200 });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return NextResponse.json({ authors: [], warming: false }, { status: 200 });
+    }
     const data = await res.json();
     // Trending shifts slowly and doesn't vary per-request — same cacheable
     // pattern as /api/active-users (not /api/new-snaps, which is per-cursor).

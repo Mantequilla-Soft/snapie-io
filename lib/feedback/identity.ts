@@ -45,7 +45,10 @@ export async function resolveFeedbackHiveUsername(headers: Headers): Promise<str
       signal: AbortSignal.timeout(4_000),
       redirect: 'error',
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return null;
+    }
     const data = (await res.json()) as { user?: { hiveUsername?: unknown } };
     const name = typeof data.user?.hiveUsername === 'string' ? data.user.hiveUsername.trim().toLowerCase() : '';
     return isHiveUsername(name) ? name : null;

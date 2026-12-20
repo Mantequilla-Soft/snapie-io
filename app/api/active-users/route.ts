@@ -10,7 +10,10 @@ export async function GET() {
     const res = await fetch(`${SIDECAR_URL}/active-users`, {
       signal: AbortSignal.timeout(3000),
     });
-    if (!res.ok) return NextResponse.json({ count: null, warming: false }, { status: 200 });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return NextResponse.json({ count: null, warming: false }, { status: 200 });
+    }
     const data = await res.json();
     return NextResponse.json(data, {
       status: 200,

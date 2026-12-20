@@ -28,7 +28,12 @@ export async function GET() {
     const res = await fetch(`${SIDECAR_URL}/patrons`, {
       signal: AbortSignal.timeout(3000),
     });
-    const sidecar: PatronEntry[] = res.ok ? (await res.json()).patrons ?? [] : [];
+    let sidecar: PatronEntry[] = [];
+    if (res.ok) {
+      sidecar = (await res.json()).patrons ?? [];
+    } else {
+      void res.body?.cancel().catch(() => {});
+    }
     // Patron status changes rarely (a delegation sync or a monthly transfer) —
     // same cacheable pattern as /api/trending-authors.
     return NextResponse.json({ patrons: mergePatrons(sidecar) }, {

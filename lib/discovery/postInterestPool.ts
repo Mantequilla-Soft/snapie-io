@@ -144,7 +144,10 @@ async function fetchTopicSearchMatches(
 
     try {
         const res = await fetch(url.toString(), { cache: 'no-store' });
-        if (!res.ok) return [];
+        if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
+            return [];
+        }
         const data = await res.json();
         if (!Array.isArray(data)) return [];
         return filterTopicSearchResults(data, communityMuted);

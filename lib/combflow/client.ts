@@ -29,6 +29,7 @@ export async function fetchCombflowPost(author: string, permlink: string): Promi
         { headers: { accept: 'application/json' }, next: { revalidate: 300 } }
     );
     if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
         throw new CombflowHttpError(res.status);
     }
     return res.json();
