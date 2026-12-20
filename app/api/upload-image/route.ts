@@ -13,6 +13,9 @@ import { NextRequest, NextResponse } from 'next/server';
  */
 
 const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
+const MULTIPART_FRAMING_HEADROOM_BYTES = 1024 * 1024;
+const MAX_REQUEST_CONTENT_LENGTH = MAX_IMAGE_UPLOAD_BYTES + MULTIPART_FRAMING_HEADROOM_BYTES;
+const UPSTREAM_UPLOAD_TIMEOUT_MS = 60_000;
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -21,27 +24,89 @@ const ALLOWED_IMAGE_TYPES = new Set([
   'image/avif',
 ]);
 
+class UpstreamTimeoutError extends Error {
+  constructor() {
+    super('Image upload timed out');
+    this.name = 'TimeoutError';
+  }
+}
+
+function parseContentLength(header: string | null): number | null {
+  if (header == null) return null;
+  const value = header.trim();
+  if (value === '') return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return null;
+  return parsed;
+}
+
+function isNamedTimeout(value: unknown): boolean {
+  return typeof value === 'object' && value !== null && 'name' in value && (value as { name: unknown }).name === 'TimeoutError';
+}
+
+function isTimeoutFailure(error: unknown, signal: AbortSignal): boolean {
+  if (isNamedTimeout(error) || isNamedTimeout(signal.reason)) return true;
+  if (error instanceof Error && isNamedTimeout(error.cause)) return true;
+  return false;
+}
+
+function createUpstreamSignal(request: NextRequest): AbortSignal {
+  return AbortSignal.any([AbortSignal.timeout(UPSTREAM_UPLOAD_TIMEOUT_MS), request.signal]);
+}
+
+async function consumeErrorResponseBody(response: Response, signal: AbortSignal): Promise<string> {
+  try {
+    return await response.text();
+  } catch (error) {
+    try {
+      await response.body?.cancel();
+    } catch {
+      // Ignore cancel failures after a failed body read.
+    }
+    if (isNamedTimeout(error) || isNamedTimeout(signal.reason)) {
+      throw error;
+    }
+    return '';
+  }
+}
+
+function rethrowUpstreamError(error: unknown, request: NextRequest, signal: AbortSignal): never {
+  if (!request.signal.aborted && isTimeoutFailure(error, signal)) {
+    throw new UpstreamTimeoutError();
+  }
+  throw error;
+}
+
 // Upload to images.hive.blog
-async function uploadToHive(file: File, username: string, signature: string): Promise<string> {
+async function uploadToHive(file: File, username: unknown, signature: unknown, request: NextRequest): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
+  const signal = createUpstreamSignal(request);
 
-  const response = await fetch(`https://images.hive.blog/${username}/${signature}`, {
-    method: 'POST',
-    body: formData,
-  });
+  try {
+    const response = await fetch(
+      `https://images.hive.blog/${encodeURIComponent(String(username))}/${encodeURIComponent(String(signature))}`,
+      {
+        method: 'POST',
+        body: formData,
+        signal,
+      }
+    );
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Hive upload failed: ${response.status} - ${errorText}`);
+    if (!response.ok) {
+      const errorText = await consumeErrorResponseBody(response, signal);
+      throw new Error(`Hive upload failed: ${response.status} - ${errorText}`);
+    }
+
+    const data = await response.json();
+    return data.url;
+  } catch (error) {
+    rethrowUpstreamError(error, request, signal);
   }
-
-  const data = await response.json();
-  return data.url;
 }
 
 // Upload to images.3speak.tv as fallback
-async function uploadTo3Speak(file: File): Promise<string> {
+async function uploadTo3Speak(file: File, request: NextRequest): Promise<string> {
   const apiKey = process.env.NEXT_PUBLIC_IMAGE_SERVER_API_KEY;
   
   if (!apiKey) {
@@ -50,31 +115,45 @@ async function uploadTo3Speak(file: File): Promise<string> {
 
   const formData = new FormData();
   formData.append('image', file);
+  const signal = createUpstreamSignal(request);
 
-  const response = await fetch('https://images.3speak.tv/upload', {
-    method: 'POST',
-    headers: {
-      'Authorization': `Bearer ${apiKey}`,
-    },
-    body: formData,
-  });
+  try {
+    const response = await fetch('https://images.3speak.tv/upload', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${apiKey}`,
+      },
+      body: formData,
+      signal,
+    });
 
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`3Speak upload failed: ${response.status} - ${errorText}`);
+    if (!response.ok) {
+      const errorText = await consumeErrorResponseBody(response, signal);
+      throw new Error(`3Speak upload failed: ${response.status} - ${errorText}`);
+    }
+
+    const data = await response.json();
+    
+    if (!data.success || !data.url) {
+      throw new Error('Invalid response from 3Speak server');
+    }
+
+    return data.url;
+  } catch (error) {
+    rethrowUpstreamError(error, request, signal);
   }
-
-  const data = await response.json();
-  
-  if (!data.success || !data.url) {
-    throw new Error('Invalid response from 3Speak server');
-  }
-
-  return data.url;
 }
 
 export async function POST(request: NextRequest) {
   try {
+    const contentLength = parseContentLength(request.headers.get('content-length'));
+    if (contentLength !== null && contentLength > MAX_REQUEST_CONTENT_LENGTH) {
+      return NextResponse.json(
+        { error: 'Request body too large' },
+        { status: 413 }
+      );
+    }
+
     const formData = await request.formData();
     const file = formData.get('file') as File;
     const username = formData.get('username') as string;
@@ -108,18 +187,24 @@ export async function POST(request: NextRequest) {
     // Try primary upload to images.hive.blog
     if (username && signature) {
       try {
-        const url = await uploadToHive(file, username, signature);
+        const url = await uploadToHive(file, username, signature, request);
         return NextResponse.json({ success: true, url });
-      } catch (hiveError) {
-        // Continue to fallback
+      } catch {
+        // Continue to fallback, including Hive timeouts
       }
     }
 
     // Fallback to 3Speak
     try {
-      const url = await uploadTo3Speak(file);
+      const url = await uploadTo3Speak(file, request);
       return NextResponse.json({ success: true, url, source: '3speak' });
     } catch (fallbackError) {
+      if (!request.signal.aborted && isNamedTimeout(fallbackError)) {
+        return NextResponse.json(
+          { error: 'Image upload timed out' },
+          { status: 504 }
+        );
+      }
       throw fallbackError;
     }
 
