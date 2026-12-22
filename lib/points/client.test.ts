@@ -157,3 +157,40 @@ describe('authenticatedFetch', () => {
         expect(fetchMock).toHaveBeenCalledTimes(1); // no retry attempted, no fresh token available
     });
 });
+
+describe('fetchWithStoredSession', () => {
+    const tokenFor = (sub: string, seconds = 3600) =>
+        `h.${btoa(JSON.stringify({ sub, exp: Math.floor(Date.now() / 1000) + seconds }))}.s`;
+
+    it('uses the stored token of this user', async () => {
+        localStorage.setItem(SESSION_TOKEN_KEY, tokenFor('meno'));
+        fetchMock.mockResolvedValue({ status: 200 });
+        const { fetchWithStoredSession } = await import('./client');
+        await fetchWithStoredSession('meno', '/x', { method: 'POST' });
+        expect(fetchMock).toHaveBeenCalledWith('/x', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${tokenFor('meno')}` },
+        });
+    });
+
+    it.each([
+        ['missing', null],
+        ['expired', tokenFor('meno', -10)],
+        ['another account\'s', tokenFor('bob')],
+    ])('does not fetch or mint with a %s token', async (_label, token) => {
+        if (token) localStorage.setItem(SESSION_TOKEN_KEY, token);
+        const { fetchWithStoredSession } = await import('./client');
+        expect(await fetchWithStoredSession('meno', '/x', {})).toBeNull();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(authenticateMock).not.toHaveBeenCalled();
+    });
+
+    it('drops a token the server rejects, without minting', async () => {
+        localStorage.setItem(SESSION_TOKEN_KEY, tokenFor('meno'));
+        fetchMock.mockResolvedValue({ status: 401 });
+        const { fetchWithStoredSession } = await import('./client');
+        expect((await fetchWithStoredSession('meno', '/x', {}))?.status).toBe(401);
+        expect(localStorage.getItem(SESSION_TOKEN_KEY)).toBeNull();
+        expect(authenticateMock).not.toHaveBeenCalled();
+    });
+});

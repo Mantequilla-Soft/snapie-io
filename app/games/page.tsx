@@ -12,9 +12,11 @@ import snapieBlastCard from '@/components/games/snapie-blast/assets/snapie-blast
 import snapieRushCard from '@/components/games/snapie-rush/assets/snapie-rush-card.png';
 import snapieJumpCard from '@/components/games/snapie-jump/assets/snapie-jump-card.png';
 import type { GameId } from '@/lib/games/config';
+import { HIVE_XI_FEATURE_FLAG } from '@/lib/games/hiveXi';
 
 const BLOCKS_CARD = { src: '/games/snapie-blocks-card.svg' };
 const INFO_WAR_CARD = { src: '/games/snapie-info-war-card.svg' };
+const HIVE_XI_CARD = { src: '/games/hive-xi-card.svg' };
 
 function gameImageSrc(image: StaticImageData | { src: string } | string): StaticImageData | string {
   if (typeof image === 'string') return image;
@@ -23,7 +25,8 @@ function gameImageSrc(image: StaticImageData | { src: string } | string): Static
 }
 
 const GAMES_CATALOG: {
-  id: GameId;
+  // 'hive-xi' is an embedded partner game, not a GameId: no score, no points.
+  id: GameId | 'hive-xi';
   name: string;
   tagline: string;
   href: string;
@@ -31,6 +34,8 @@ const GAMES_CATALOG: {
   // 'cover' suits a photographic hero image; 'contain' keeps a pixel-art icon
   // fully visible instead of letting a wide/short card crop into it.
   imageFit: 'cover' | 'contain';
+  /** Guests can open it without logging in. */
+  guest?: boolean;
 }[] = [
   {
     id: 'puff-quest',
@@ -63,6 +68,7 @@ const GAMES_CATALOG: {
     href: '/games/snapie-blocks',
     image: BLOCKS_CARD,
     imageFit: 'contain',
+    guest: true,
   },
   {
     id: 'snapie-jump',
@@ -80,6 +86,19 @@ const GAMES_CATALOG: {
     image: INFO_WAR_CARD,
     imageFit: 'contain',
   },
+  ...(HIVE_XI_FEATURE_FLAG
+    ? [
+        {
+          id: 'hive-xi' as const,
+          name: 'Hive XI',
+          tagline: 'Every Hive account is a football card. Build your club and pick your eleven. No Snapie Points yet.',
+          href: '/games/hive-xi',
+          image: HIVE_XI_CARD,
+          imageFit: 'contain' as const,
+          guest: true,
+        },
+      ]
+    : []),
 ];
 
 export default function GamesPage() {
@@ -117,7 +136,7 @@ export default function GamesPage() {
 
         <SimpleGrid columns={{ base: 1, md: 2, lg: 3 }} spacing={6}>
           {GAMES_CATALOG.map(game => {
-            const guestLocked = !isLoggedIn && game.id !== 'snapie-blocks';
+            const guestLocked = !isLoggedIn && !game.guest;
             const body = (
               <CardBody p={0}>
                 <VStack align="stretch" spacing={0} h="full">
