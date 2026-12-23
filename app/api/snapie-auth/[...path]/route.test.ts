@@ -161,7 +161,7 @@ describe('other snapie-auth proxy routes', () => {
   });
 });
 
-const MAX_REQUEST_BODY_BYTES = 64 * 1024;
+const MAX_REQUEST_BODY_BYTES = 256 * 1024;
 const MAX_UPSTREAM_BODY_BYTES = 2 * 1024 * 1024;
 
 function postRequest(
@@ -212,6 +212,76 @@ describe('snapie-auth proxy limits', () => {
     expect(res.status).toBe(413);
     expect(await res.json()).toEqual({ error: 'too_large' });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('forwards a maximum-size comment broadcast unchanged', async () => {
+    const fetchMock = vi.fn(async (_url: string, _init?: RequestInit) => new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    }));
+    vi.stubGlobal('fetch', fetchMock);
+    const { POST } = await loadRoute();
+
+    // 64,000 UTF-16 code units mixing multi-byte UTF-8 (emoji, CJK) with
+    // characters that JSON.stringify escapes (quotes, backslashes, newlines).
+    // The unit is 20 UTF-16 code units, so 3,200 repeats land exactly on 64,000.
+    const unit = '😀漢字 "quote" \\ back\n';
+    const body = unit.repeat(3_200);
+    expect(body.length).toBe(64_000);
+    expect(body).toContain('😀');
+    expect(body).toContain('漢');
+    expect(body).toContain('"');
+    expect(body).toContain('\n');
+
+    const payload = JSON.stringify({
+      op: [
+        'comment',
+        {
+          parent_author: '',
+          parent_permlink: 'hive-100001',
+          author: 'alice',
+          permlink: 'long-post',
+          title: 'T'.repeat(255),
+          body,
+          json_metadata: JSON.stringify({
+            app: 'snapie/1.0',
+            format: 'markdown',
+            tags: ['snapie', 'test'],
+            image: ['https://example.com/image.png'],
+            description: 'A long post with "quotes" and 漢字 😀',
+          }),
+        },
+      ],
+    });
+    const payloadBytes = new TextEncoder().encode(payload);
+    expect(payloadBytes.byteLength).toBeGreaterThan(80 * 1024);
+    expect(payloadBytes.byteLength).toBeLessThan(MAX_REQUEST_BODY_BYTES);
+
+    const res = await POST(
+      new NextRequest('http://127.0.0.1:3310/api/snapie-auth/hive/broadcast', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': String(payloadBytes.byteLength),
+          cookie: 'snapieauth_session=session-token; snapieauth_csrf=csrf-token',
+        },
+        body: payloadBytes,
+      }),
+      { params: Promise.resolve({ path: ['hive', 'broadcast'] }) },
+    );
+
+    expect(res.status).not.toBe(413);
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ ok: true });
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://auth.example/api/hive/broadcast');
+    expect(init?.method).toBe('POST');
+    const forwarded = init?.body;
+    const forwardedBytes = typeof forwarded === 'string'
+      ? new TextEncoder().encode(forwarded)
+      : new Uint8Array(await new Response(forwarded as BodyInit).arrayBuffer());
+    expect(forwardedBytes).toEqual(payloadBytes);
   });
 
   it('forwards a normal POST body unchanged', async () => {

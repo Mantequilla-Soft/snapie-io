@@ -8,7 +8,9 @@ if (!BASE && process.env.NODE_ENV === 'production') {
 }
 
 const SESSION_COOKIE = 'snapieauth_session'
-const MAX_REQUEST_BODY_BYTES = 64 * 1024
+// Room for a maximum-size comment op (64K-character body with multi-byte
+// UTF-8 and JSON escaping, plus title, json_metadata, and the op wrapper).
+const MAX_REQUEST_BODY_BYTES = 256 * 1024
 const MAX_UPSTREAM_BODY_BYTES = 2 * 1024 * 1024
 const DEFAULT_PROXY_TIMEOUT_MS = 10_000
 
