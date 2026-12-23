@@ -25,7 +25,10 @@ export const revalidate = 300;
 export async function GET() {
   try {
     const res = await fetch(HIVEPREDICT_URL, { next: { revalidate: 300 } });
-    if (!res.ok) return NextResponse.json({ markets: [] }, { status: 200 });
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return NextResponse.json({ markets: [] }, { status: 200 });
+    }
     const data = (await res.json()) as { markets?: TrendingMarket[] };
     return NextResponse.json({ markets: data.markets ?? [] }, { status: 200 });
   } catch {

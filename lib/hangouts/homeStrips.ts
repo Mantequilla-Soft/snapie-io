@@ -80,7 +80,10 @@ async function loadList<T>(url: string, parse: (value: unknown) => T[]): Promise
       STRIP_TIMEOUT_MS,
       'home strips timed out',
     );
-    if (!response.ok) return [];
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      return [];
+    }
     return parse(await response.json());
   } catch {
     return [];
