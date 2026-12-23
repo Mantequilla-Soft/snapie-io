@@ -22,7 +22,10 @@ async function fetchWitness() {
         }),
         signal: AbortSignal.timeout(3000),
       });
-      if (!res.ok) continue;
+      if (!res.ok) {
+        void res.body?.cancel().catch(() => {});
+        continue;
+      }
       const { result } = await res.json();
       if (result?.last_confirmed_block_num != null) {
         return { lastBlock: Number(result.last_confirmed_block_num) };

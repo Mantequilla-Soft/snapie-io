@@ -106,7 +106,10 @@ function filterNodeList(urls: string[]): string[] {
 export async function fetchHealthyNodes(): Promise<string[]> {
   try {
     const res = await fetch(BEACON_API)
-    if (!res.ok) return filterNodeList(FALLBACK_NODES)
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {})
+      return filterNodeList(FALLBACK_NODES)
+    }
 
     const raw: unknown = await res.json()
     if (!Array.isArray(raw)) return filterNodeList(FALLBACK_NODES)

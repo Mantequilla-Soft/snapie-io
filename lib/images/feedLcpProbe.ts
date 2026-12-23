@@ -1,6 +1,7 @@
 import http from 'node:http';
 import https from 'node:https';
 import { lookup as dnsLookup } from 'node:dns/promises';
+import type { LookupAddress, LookupOptions } from 'node:dns';
 import { createBoundedTtlCache } from '@/lib/http/boundedTtlCache';
 import { assertSafeProxyUrl, isBlockedIpAddress } from '@/lib/images/imageProxy';
 import type { LcpImageProbe } from '@/lib/images/feedLcp';
@@ -89,6 +90,40 @@ function parseLength(value: string | string[] | undefined): number | null {
   return n;
 }
 
+/** Late socket errors after a probe has settled must not become an
+ *  unhandled 'error' event. Module level on purpose: see detach() below. */
+function ignoreLateError(): void {}
+
+/**
+ * Socket lookup pinned to the address we already checked. A second DNS
+ * lookup here would reopen a rebinding window.
+ *
+ * Built at module level, not inside headPinned: the socket keeps this
+ * function in its connect options for its whole life. A closure from
+ * headPinned's scope would share that scope's context, and with it the
+ * promise's `resolve` and the request options.
+ */
+function pinnedLookup(address: string, family: 4 | 6): http.RequestOptions['lookup'] {
+  const pinned = address;
+  const pinnedFamily = family;
+  return ((
+    _hostname: string,
+    options: LookupOptions | ((err: NodeJS.ErrnoException | null, address: string, family: number) => void),
+    callback?: (err: NodeJS.ErrnoException | null, address: string | LookupAddress[], family?: number) => void,
+  ) => {
+    if (typeof options === 'function') {
+      options(null, pinned, pinnedFamily);
+      return;
+    }
+    if (!callback) return;
+    if (options.all) {
+      callback(null, [{ address: pinned, family: pinnedFamily }]);
+      return;
+    }
+    callback(null, pinned, pinnedFamily);
+  }) as http.RequestOptions['lookup'];
+}
+
 function headPinned(
   target: URL,
   address: string,
@@ -96,36 +131,56 @@ function headPinned(
 ): Promise<{ status: number; location: string | null; contentType: string | null; contentLength: number | null }> {
   const lib = target.protocol === 'https:' ? https : http;
   return new Promise((resolve, reject) => {
-    const req = lib.request(
+    let settled = false;
+    let req: http.ClientRequest | undefined;
+
+    // Once settled, nothing Node keeps (the request, the socket) may point
+    // back into this scope: it holds `resolve`. Remove our listeners and
+    // leave only a module-level no-op for late errors.
+    function detach(): void {
+      if (req) {
+        req.off('response', onResponse);
+        req.off('error', fail);
+        req.on('error', ignoreLateError);
+      }
+      req = undefined;
+    }
+
+    function fail(err: unknown): void {
+      if (settled) return;
+      settled = true;
+      detach();
+      reject(err);
+    }
+
+    function onResponse(res: http.IncomingMessage): void {
+      if (settled) return;
+      settled = true;
+      res.resume();
+      const result = {
+        status: res.statusCode ?? 0,
+        location: headerOne(res.headers.location),
+        contentType: headerOne(res.headers['content-type']),
+        contentLength: parseLength(res.headers['content-length']),
+      };
+      detach();
+      resolve(result);
+    }
+
+    req = lib.request(
       target,
       {
         method: 'HEAD',
-        lookup: ((_hostname, options, callback) => {
-          const cb = typeof options === 'function' ? options : callback;
-          if (!cb) return;
-          if (typeof options !== 'function' && options.all) {
-            cb(null, [{ address, family }]);
-            return;
-          }
-          cb(null, address, family);
-        }) as http.RequestOptions['lookup'],
+        lookup: pinnedLookup(address, family),
         headers: {
           Accept: 'image/avif,image/webp,image/png,image/jpeg,image/gif,image/*;q=0.1',
           'User-Agent': 'Mozilla/5.0 (compatible; SnapieImageProxy/1.0; +https://snapie.io)',
         },
         signal: AbortSignal.timeout(PROBE_TIMEOUT_MS),
       },
-      (res) => {
-        res.resume();
-        resolve({
-          status: res.statusCode ?? 0,
-          location: headerOne(res.headers.location),
-          contentType: headerOne(res.headers['content-type']),
-          contentLength: parseLength(res.headers['content-length']),
-        });
-      },
+      onResponse,
     );
-    req.on('error', reject);
+    req.on('error', fail);
     req.end();
   });
 }

@@ -49,7 +49,10 @@ export async function fetchSidecarFeed(params: { before?: string; limit: number 
         const res = await fetch(`${SIDECAR_URL}/feed?${qs.toString()}`, {
             signal: AbortSignal.timeout(SIDECAR_TIMEOUT_MS),
         });
-        if (!res.ok) return FAILED;
+        if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
+            return FAILED;
+        }
         const data = await res.json();
         if (!data || !Array.isArray(data.items)) return FAILED;
         return data;
