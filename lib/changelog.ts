@@ -25,6 +25,15 @@ export interface ChangelogEntry {
 // only things a user would actually notice belong here.
 export const CHANGELOG: ChangelogEntry[] = [
   {
+    id: '2026-12-23',
+    date: '2026-12-23',
+    title: 'A steadier Snapie',
+    items: [
+      { type: 'fix', text: 'Fixed a memory leak that could make Snapie slow down or briefly go offline after running for a while.' },
+      { type: 'improvement', text: 'Image uploads give up on a stuck server sooner and switch to the backup, so you are not left waiting on a spinner.' },
+    ],
+  },
+  {
     id: '2026-12-18',
     date: '2026-12-18',
     title: 'Vote without waiting, and better spoilers',
