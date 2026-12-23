@@ -6,6 +6,8 @@ import { POST } from './route';
 const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MAX_REQUEST_CONTENT_LENGTH = MAX_IMAGE_UPLOAD_BYTES + 1024 * 1024;
 const API_KEY = 'test-image-key';
+const HIVE_TIMEOUT_MS = 25_000;
+const THREE_SPEAK_TIMEOUT_MS = 60_000;
 
 const fetchMock = vi.fn();
 
@@ -18,6 +20,7 @@ function uploadRequest(options: {
   signature?: string;
   file?: File;
   contentLength?: string;
+  signal?: AbortSignal;
 } = {}) {
   const form = new FormData();
   form.append('file', options.file ?? imageFile());
@@ -27,6 +30,7 @@ function uploadRequest(options: {
   const request = new NextRequest('http://localhost/api/upload-image', {
     method: 'POST',
     body: form,
+    signal: options.signal,
   });
   if (options.contentLength !== undefined) {
     request.headers.set('content-length', options.contentLength);
@@ -56,10 +60,26 @@ function hangUntilAborted(_url: string, init?: RequestInit) {
   });
 }
 
-function abortTimeoutImmediately() {
-  return vi.spyOn(AbortSignal, 'timeout').mockReturnValue(
-    AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError')),
-  );
+function isHiveUrl(url: unknown) {
+  return String(url).startsWith('https://images.hive.blog/');
+}
+
+function upstreamSignal(callIndex: number): AbortSignal {
+  const signal = (fetchMock.mock.calls[callIndex]?.[1] as RequestInit | undefined)?.signal;
+  if (!signal) throw new Error(`fetch call ${callIndex} had no signal`);
+  return signal;
+}
+
+// Lets pending promise work run without advancing the fake clock.
+async function flushUntilFetchCalls(count: number) {
+  for (let i = 0; i < 50 && fetchMock.mock.calls.length < count; i += 1) {
+    await vi.advanceTimersByTimeAsync(0);
+  }
+  expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(count);
+}
+
+function abortListenerCalls(spy: { mock: { calls: unknown[][] } }) {
+  return spy.mock.calls.filter((call) => call[0] === 'abort');
 }
 
 beforeEach(() => {
@@ -75,6 +95,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -170,12 +191,20 @@ describe('/api/upload-image', () => {
   });
 
   it('returns 504 when the 3Speak upload times out', async () => {
-    abortTimeoutImmediately();
+    vi.useFakeTimers();
     fetchMock.mockImplementation(hangUntilAborted);
     const request = uploadRequest();
 
-    const res = await POST(request);
+    const pending = POST(request);
+    await flushUntilFetchCalls(1);
+    const signal = upstreamSignal(0);
+    expect(signal.aborted).toBe(false);
 
+    await vi.advanceTimersByTimeAsync(THREE_SPEAK_TIMEOUT_MS);
+    const res = await pending;
+
+    expect(signal.aborted).toBe(true);
+    expect(signal.reason).toMatchObject({ name: 'TimeoutError' });
     expect(res.status).toBe(504);
     expect(await res.json()).toEqual({ error: 'Image upload timed out' });
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -183,23 +212,22 @@ describe('/api/upload-image', () => {
   });
 
   it('falls back to 3Speak when the Hive upload times out', async () => {
-    let timeoutCalls = 0;
-    vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => {
-      timeoutCalls += 1;
-      if (timeoutCalls === 1) {
-        return AbortSignal.abort(new DOMException('The operation timed out.', 'TimeoutError'));
-      }
-      return new AbortController().signal;
-    });
+    vi.useFakeTimers();
     fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
-      if (String(url).startsWith('https://images.hive.blog/')) {
+      if (isHiveUrl(url)) {
         return hangUntilAborted(url, init);
       }
       return jsonResponse({ success: true, url: 'https://images.3speak.tv/u/hash.png' });
     });
 
-    const res = await POST(uploadRequest({ username: 'alice', signature: 'sig' }));
+    const pending = POST(uploadRequest({ username: 'alice', signature: 'sig' }));
+    await flushUntilFetchCalls(1);
+    const hiveSignal = upstreamSignal(0);
+    await vi.advanceTimersByTimeAsync(HIVE_TIMEOUT_MS);
+    const res = await pending;
 
+    expect(hiveSignal.aborted).toBe(true);
+    expect(hiveSignal.reason).toMatchObject({ name: 'TimeoutError' });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual({
       success: true,
@@ -224,5 +252,187 @@ describe('/api/upload-image', () => {
     expect(res.status).toBe(500);
     expect(hiveError.bodyUsed).toBe(true);
     expect(speakError.bodyUsed).toBe(true);
+  });
+
+  it('gives Hive a 25s timeout and 3Speak a 60s timeout', async () => {
+    vi.useFakeTimers();
+    fetchMock.mockImplementation(hangUntilAborted);
+
+    const pending = POST(uploadRequest({ username: 'alice', signature: 'sig' }));
+    await flushUntilFetchCalls(1);
+    expect(isHiveUrl(fetchMock.mock.calls[0][0])).toBe(true);
+    const hiveSignal = upstreamSignal(0);
+
+    await vi.advanceTimersByTimeAsync(HIVE_TIMEOUT_MS - 1);
+    expect(hiveSignal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(hiveSignal.aborted).toBe(true);
+    expect(hiveSignal.reason).toMatchObject({ name: 'TimeoutError' });
+
+    await flushUntilFetchCalls(2);
+    expect(fetchMock.mock.calls[1][0]).toBe('https://images.3speak.tv/upload');
+    const speakSignal = upstreamSignal(1);
+
+    await vi.advanceTimersByTimeAsync(THREE_SPEAK_TIMEOUT_MS - 1);
+    expect(speakSignal.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(speakSignal.aborted).toBe(true);
+    expect(speakSignal.reason).toMatchObject({ name: 'TimeoutError' });
+
+    const res = await pending;
+    expect(res.status).toBe(504);
+  });
+
+  describe('upstream signal cleanup', () => {
+    async function expectNoLeak(
+      request: NextRequest,
+      expectedFetchCalls: number,
+      expectedStatus: number,
+    ) {
+      vi.useFakeTimers();
+      const baselineTimers = vi.getTimerCount();
+      const addSpy = vi.spyOn(request.signal, 'addEventListener');
+      const removeSpy = vi.spyOn(request.signal, 'removeEventListener');
+      const upstreamImpl = fetchMock.getMockImplementation() as (url: string, init?: RequestInit) => unknown;
+      const inFlight: { timers: number; listeners: number; removed: number }[] = [];
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        inFlight.push({
+          timers: vi.getTimerCount() - baselineTimers,
+          listeners: abortListenerCalls(addSpy).length,
+          removed: abortListenerCalls(removeSpy).length,
+        });
+        return upstreamImpl(url, init);
+      });
+
+      const pending = POST(request);
+      await flushUntilFetchCalls(1);
+      // Let any hung upstream reach its deadline.
+      await vi.advanceTimersByTimeAsync(HIVE_TIMEOUT_MS + THREE_SPEAK_TIMEOUT_MS);
+      const res = await pending;
+
+      expect(res.status).toBe(expectedStatus);
+      expect(fetchMock).toHaveBeenCalledTimes(expectedFetchCalls);
+      // Each upstream attempt holds exactly one timer and its own listener,
+      // and the previous attempt has already been cleaned up.
+      expect(inFlight).toEqual(
+        Array.from({ length: expectedFetchCalls }, (_, index) => ({
+          timers: 1,
+          listeners: index + 1,
+          removed: index,
+        })),
+      );
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+
+      const added = abortListenerCalls(addSpy);
+      const removed = abortListenerCalls(removeSpy);
+      expect(added).toHaveLength(expectedFetchCalls);
+      expect(removed).toHaveLength(expectedFetchCalls);
+      for (const call of added) {
+        expect(call[2]).toEqual({ once: true });
+        expect(removed.some((removedCall) => removedCall[1] === call[1])).toBe(true);
+      }
+    }
+
+    it('clears the timer and client abort listener after a successful Hive upload', async () => {
+      const request = uploadRequest({ username: 'alice', signature: 'sig' });
+      await expectNoLeak(request, 1, 200);
+      expect(upstreamSignal(0).aborted).toBe(false);
+    });
+
+    it('clears the timer and client abort listener after a successful 3Speak upload', async () => {
+      const request = uploadRequest();
+      await expectNoLeak(request, 1, 200);
+      expect(upstreamSignal(0).aborted).toBe(false);
+    });
+
+    it('clears the timer and client abort listener after failed uploads', async () => {
+      fetchMock.mockImplementation(async () => new Response('down', { status: 502 }));
+      const request = uploadRequest({ username: 'alice', signature: 'sig' });
+      await expectNoLeak(request, 2, 500);
+    });
+
+    it('clears the timer and client abort listener after upstream timeouts', async () => {
+      fetchMock.mockImplementation(hangUntilAborted);
+      const request = uploadRequest({ username: 'alice', signature: 'sig' });
+      await expectNoLeak(request, 2, 504);
+    });
+
+    it('keeps the deadline active until the upstream response body is read', async () => {
+      vi.useFakeTimers();
+      const baselineTimers = vi.getTimerCount();
+      fetchMock.mockImplementation(async (_url: string, init?: RequestInit) => {
+        const signal = init?.signal as AbortSignal;
+        const body = new ReadableStream({
+          start(controller) {
+            signal.addEventListener('abort', () => controller.error(signal.reason), { once: true });
+          },
+        });
+        return new Response(body, { status: 200, headers: { 'content-type': 'application/json' } });
+      });
+      const request = uploadRequest();
+      const removeSpy = vi.spyOn(request.signal, 'removeEventListener');
+
+      const pending = POST(request);
+      await flushUntilFetchCalls(1);
+      await vi.advanceTimersByTimeAsync(THREE_SPEAK_TIMEOUT_MS - 1);
+      expect(vi.getTimerCount()).toBe(baselineTimers + 1);
+      expect(abortListenerCalls(removeSpy)).toHaveLength(0);
+
+      await vi.advanceTimersByTimeAsync(1);
+      const res = await pending;
+
+      expect(res.status).toBe(504);
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+      expect(abortListenerCalls(removeSpy)).toHaveLength(1);
+    });
+  });
+
+  describe('client abort', () => {
+    it('forwards a client abort to the upstream fetch signal', async () => {
+      vi.useFakeTimers();
+      const baselineTimers = vi.getTimerCount();
+      fetchMock.mockImplementation(hangUntilAborted);
+      const client = new AbortController();
+      const request = uploadRequest({ signal: client.signal });
+
+      const pending = POST(request);
+      await flushUntilFetchCalls(1);
+      const signal = upstreamSignal(0);
+      expect(signal.aborted).toBe(false);
+
+      const reason = new DOMException('Client disconnected', 'AbortError');
+      client.abort(reason);
+      const res = await pending;
+
+      expect(signal.aborted).toBe(true);
+      expect(signal.reason).toBe(request.signal.reason);
+      expect(signal.reason).toMatchObject({ name: 'AbortError' });
+      expect(res.status).toBe(500);
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+    });
+
+    it('aborts the upstream fetch immediately when the client is already aborted', async () => {
+      vi.useFakeTimers();
+      const baselineTimers = vi.getTimerCount();
+      const seenAbortedAtFetch: boolean[] = [];
+      fetchMock.mockImplementation((url: string, init?: RequestInit) => {
+        seenAbortedAtFetch.push(Boolean(init?.signal?.aborted));
+        return hangUntilAborted(url, init);
+      });
+      const client = new AbortController();
+      const request = uploadRequest({ username: 'alice', signature: 'sig', signal: client.signal });
+      client.abort(new DOMException('Client disconnected', 'AbortError'));
+      expect(request.signal.aborted).toBe(true);
+
+      const res = await POST(request);
+
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(seenAbortedAtFetch).toEqual([true, true]);
+      expect(upstreamSignal(0).reason).toBe(request.signal.reason);
+      expect(upstreamSignal(1).reason).toBe(request.signal.reason);
+      expect(upstreamSignal(0).reason).toMatchObject({ name: 'AbortError' });
+      expect(res.status).toBe(500);
+      expect(vi.getTimerCount()).toBe(baselineTimers);
+    });
   });
 });

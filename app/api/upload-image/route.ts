@@ -15,7 +15,10 @@ import { NextRequest, NextResponse } from 'next/server';
 const MAX_IMAGE_UPLOAD_BYTES = 10 * 1024 * 1024;
 const MULTIPART_FRAMING_HEADROOM_BYTES = 1024 * 1024;
 const MAX_REQUEST_CONTENT_LENGTH = MAX_IMAGE_UPLOAD_BYTES + MULTIPART_FRAMING_HEADROOM_BYTES;
-const UPSTREAM_UPLOAD_TIMEOUT_MS = 60_000;
+// Hive gets a shorter budget so a hung Hive plus the 3Speak fallback still
+// finish inside the edge proxy's ~100s request timeout.
+const HIVE_UPLOAD_TIMEOUT_MS = 25_000;
+const THREE_SPEAK_UPLOAD_TIMEOUT_MS = 60_000;
 const ALLOWED_IMAGE_TYPES = new Set([
   'image/jpeg',
   'image/png',
@@ -50,8 +53,41 @@ function isTimeoutFailure(error: unknown, signal: AbortSignal): boolean {
   return false;
 }
 
-function createUpstreamSignal(request: NextRequest): AbortSignal {
-  return AbortSignal.any([AbortSignal.timeout(UPSTREAM_UPLOAD_TIMEOUT_MS), request.signal]);
+type UpstreamSignal = {
+  controller: AbortController;
+  timer: ReturnType<typeof setTimeout>;
+  signal: AbortSignal;
+  cleanup: () => void;
+};
+
+/**
+ * Abort when the client disconnects or `timeoutMs` elapses.
+ * A manual controller and timer are used because the built-in combined
+ * timeout signals can be garbage-collected on some Node versions, leaving a
+ * hung upstream without a deadline. The caller must hold the returned object
+ * for the whole upload and call cleanup() once it settles.
+ */
+function createUpstreamSignal(request: NextRequest, timeoutMs: number): UpstreamSignal {
+  const controller = new AbortController();
+  const timer = setTimeout(() => {
+    controller.abort(new DOMException('The operation timed out.', 'TimeoutError'));
+  }, timeoutMs);
+  const onClientAbort = () => controller.abort(request.signal.reason);
+  if (request.signal.aborted) {
+    controller.abort(request.signal.reason);
+  } else {
+    request.signal.addEventListener('abort', onClientAbort, { once: true });
+  }
+  return {
+    controller,
+    timer,
+    signal: controller.signal,
+    // Leave the controller alone: the response body may still be needed.
+    cleanup: () => {
+      clearTimeout(timer);
+      request.signal.removeEventListener('abort', onClientAbort);
+    },
+  };
 }
 
 async function consumeErrorResponseBody(response: Response, signal: AbortSignal): Promise<string> {
@@ -81,7 +117,8 @@ function rethrowUpstreamError(error: unknown, request: NextRequest, signal: Abor
 async function uploadToHive(file: File, username: unknown, signature: unknown, request: NextRequest): Promise<string> {
   const formData = new FormData();
   formData.append('file', file);
-  const signal = createUpstreamSignal(request);
+  const upstream = createUpstreamSignal(request, HIVE_UPLOAD_TIMEOUT_MS);
+  const signal = upstream.signal;
 
   try {
     const response = await fetch(
@@ -102,6 +139,8 @@ async function uploadToHive(file: File, username: unknown, signature: unknown, r
     return data.url;
   } catch (error) {
     rethrowUpstreamError(error, request, signal);
+  } finally {
+    upstream.cleanup();
   }
 }
 
@@ -115,7 +154,8 @@ async function uploadTo3Speak(file: File, request: NextRequest): Promise<string>
 
   const formData = new FormData();
   formData.append('image', file);
-  const signal = createUpstreamSignal(request);
+  const upstream = createUpstreamSignal(request, THREE_SPEAK_UPLOAD_TIMEOUT_MS);
+  const signal = upstream.signal;
 
   try {
     const response = await fetch('https://images.3speak.tv/upload', {
@@ -141,6 +181,8 @@ async function uploadTo3Speak(file: File, request: NextRequest): Promise<string>
     return data.url;
   } catch (error) {
     rethrowUpstreamError(error, request, signal);
+  } finally {
+    upstream.cleanup();
   }
 }
 
