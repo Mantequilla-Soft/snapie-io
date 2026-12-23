@@ -26,6 +26,7 @@ export async function getUserReputation(username: string): Promise<number> {
     const response = await fetch(`${REPUTATION_API}/${username}/reputation`);
     
     if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
       return 25; // Default to neutral reputation on error
     }
 
