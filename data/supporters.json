@@ -3,5 +3,6 @@
   { "account": "tibfox",      "tier": "snap-master" },
   { "account": "joseamenac", "tier": "snap-master" },
   { "account": "ankapolo",   "tier": "snapian"      },
-  { "account": "mondoshawan", "tier": "snaperino"   }
+  { "account": "mondoshawan", "tier": "snaperino"   },
+  { "account": "hivetrending", "tier": "snap-master" }
 ]
