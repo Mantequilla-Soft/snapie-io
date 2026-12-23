@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
-import { afterAll, afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { installDeferredScriptResponse } from './installDeferredScriptResponse.js';
 
 const HTML = '<!DOCTYPE html><html><head><script src="/_next/static/chunks/app-aaa.js" async=""></script></head><body><p>Hello</p></body></html>';
@@ -322,6 +322,63 @@ describe('installDeferredScriptResponse', () => {
     await closed;
     expect(state.chunks).toEqual([]);
     expect(state.timer).toBeNull();
+    expect(deferredBuffer(captured!)).toBeUndefined();
+  });
+
+  it.each([
+    ['plain', false],
+    ['gzip', true],
+  ])('passes %s writes straight through after the client disconnects', async (_label, gzip) => {
+    let captured: import('node:http').ServerResponse | undefined;
+    let resolveClosed: () => void = () => {};
+    const closed = new Promise<void>((resolve) => {
+      resolveClosed = resolve;
+    });
+    const server = createServer((_req, res) => {
+      captured = res;
+      res.on('error', () => {});
+      res.setHeader('content-type', 'text/html; charset=utf-8');
+      if (gzip) {
+        res.setHeader('content-encoding', 'gzip');
+        res.write(gzipSync(HTML).subarray(0, 20));
+      } else {
+        res.write('<!DOCTYPE html><html><head><meta charset="utf-8">');
+      }
+      res.once('close', () => resolveClosed());
+    });
+    servers.push(server);
+    const port = await listen(server);
+
+    const ac = new AbortController();
+    const pending = fetch(`http://127.0.0.1:${port}/`, { signal: ac.signal }).catch(() => undefined);
+
+    const started = Date.now();
+    while (!captured || !deferredBuffer(captured)) {
+      if (Date.now() - started > 1000) throw new Error('response never buffered');
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+
+    ac.abort();
+    await pending;
+    await closed;
+    expect(captured!.destroyed).toBe(true);
+    expect(deferredBuffer(captured!)).toBeUndefined();
+
+    const timerSpy = vi.spyOn(globalThis, 'setTimeout');
+    let writeError: Error | null | undefined;
+    let result: boolean;
+    try {
+      result = captured!.write(gzip ? gzipSync(HTML) : HTML, (error) => {
+        writeError = error;
+      });
+      expect(timerSpy).not.toHaveBeenCalled();
+    } finally {
+      timerSpy.mockRestore();
+    }
+    expect(result).toBe(false);
+    expect(deferredBuffer(captured!)).toBeUndefined();
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(writeError).toBeTruthy();
     expect(deferredBuffer(captured!)).toBeUndefined();
   });
 });
