@@ -127,6 +127,29 @@ export async function ensureSessionToken(username: string, opts: { silent?: bool
   return promise;
 }
 
+/** The stored session token if it is still valid and belongs to `username`.
+ *  Never mints one, so it never opens a wallet prompt. */
+export function storedSessionToken(username: string): string | null {
+  const token = localStorage.getItem(SESSION_TOKEN_KEY);
+  if (!token || jwtSubject(token) !== username) return null;
+  const exp = jwtExpiryMs(token);
+  return exp === null || exp > Date.now() + TOKEN_EXPIRY_BUFFER_MS ? token : null;
+}
+
+/** Fetch with the stored session token only; null when there is none. For
+ *  background work that must not open a wallet prompt. A token the server
+ *  rejects is dropped, so the next ensureSessionToken() mints a fresh one. */
+export async function fetchWithStoredSession(username: string, url: string, init: RequestInit): Promise<Response | null> {
+  const token = storedSessionToken(username);
+  if (!token) return null;
+  const res = await fetch(url, {
+    ...init,
+    headers: { ...(init.headers as Record<string, string> | undefined), Authorization: `Bearer ${token}` },
+  });
+  if (res.status === 401 && localStorage.getItem(SESSION_TOKEN_KEY) === token) localStorage.removeItem(SESSION_TOKEN_KEY);
+  return res;
+}
+
 /** Authenticated fetch with a single retry on 401: the client-side expiry
  *  check above catches the common case (token just aged out), but a token
  *  can still be rejected server-side for reasons the client can't predict

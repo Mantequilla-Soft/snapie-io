@@ -17,6 +17,8 @@ vi.mock('@/hooks/useCurrentUser', () => ({
 vi.mock('@/hooks/usePointsSummary', () => ({ usePointsSummary: () => mocks.points }));
 vi.mock('@/contexts/LoginModalContext', () => ({ useLoginModal: () => ({ openLoginModal: vi.fn() }) }));
 vi.mock('@/lib/points/config', () => ({ GAMES_FEATURE_FLAG: true }));
+const hiveXi = vi.hoisted(() => ({ on: true }));
+vi.mock('@/lib/games/hiveXi', () => ({ get HIVE_XI_FEATURE_FLAG() { return hiveXi.on; } }));
 vi.mock('next/link', () => ({
   default: ({ href, children, ...rest }: { href: string; children?: ReactNode }) => (
     <a href={href} {...rest}>{children}</a>
@@ -82,5 +84,20 @@ describe('/games hub points balance', () => {
     const quest = screen.getByRole('button', { name: /Snapie Quest/i });
     expect(quest.tagName).toBe('DIV');
     expect(quest.querySelector('button')).toBeNull();
+  });
+
+  it('opens Hive XI for a guest', () => {
+    renderPage();
+    expect(screen.getByRole('link', { name: /Hive XI/i }).getAttribute('href')).toBe('/games/hive-xi');
+  });
+
+  it('hides Hive XI when its flag is off', async () => {
+    hiveXi.on = false;
+    vi.resetModules();
+    const { default: Page } = await import('./page');
+    render(<ChakraProvider><Page /></ChakraProvider>);
+    expect(screen.getByText('Snapie Blocks')).toBeTruthy();
+    expect(screen.queryByText('Hive XI')).toBeNull();
+    hiveXi.on = true;
   });
 });
