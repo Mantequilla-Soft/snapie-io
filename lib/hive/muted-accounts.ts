@@ -115,7 +115,10 @@ class MutedAccountsManager {
       return await withTimeout(
         (async () => {
           const res = await fetch(url, { signal: controller.signal });
-          if (!res.ok) return null;
+          if (!res.ok) {
+            void res.body?.cancel().catch(() => {});
+            return null;
+          }
           const data = await res.json();
           if (!data || !Array.isArray(data.names)) return null;
           return data.names.filter((n: unknown): n is string => typeof n === 'string');
