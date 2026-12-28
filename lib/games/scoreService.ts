@@ -209,7 +209,7 @@ async function claimAndCredit(input: ClaimInput): Promise<SubmitScoreResult> {
   const acct = await PointsAccount.findByIdAndUpdate(
     username,
     { $inc: { balance: pointsAwarded, lifetimeEarned: pointsAwarded }, $set: { updatedAt: new Date() } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
 
   return { status: 'awarded', pointsAwarded, balance: acct?.balance ?? 0 };

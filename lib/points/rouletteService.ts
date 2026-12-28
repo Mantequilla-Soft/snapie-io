@@ -98,7 +98,7 @@ export async function spinRoulette(username: string, spinId: string, stake: numb
   const acct = await PointsAccount.findOneAndUpdate(
     { _id: username, balance: { $gte: stake } },
     { $inc: { balance: netDelta }, $set: { updatedAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
 
   if (!acct) {
