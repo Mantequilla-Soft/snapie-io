@@ -55,7 +55,7 @@ export async function buyBadge(username: string, sku: MoodBadgeSku): Promise<Buy
   const acct = await PointsAccount.findOneAndUpdate(
     { _id: username, balance: { $gte: price } },
     { $inc: { balance: -price } },
-    { new: true },
+    { returnDocument: 'after' },
   ).lean();
 
   if (!acct) {

@@ -52,7 +52,7 @@ export async function grantPoints(
   const acct = await PointsAccount.findByIdAndUpdate(
     targetUsername,
     { $inc: { balance: points }, $set: { updatedAt: new Date() } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
 
   // Audit record — best-effort, never blocks or reverses an already-granted

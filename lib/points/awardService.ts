@@ -67,7 +67,7 @@ export async function awardForAction(
   const acct = await PointsAccount.findByIdAndUpdate(
     username,
     { $inc: { balance: points, lifetimeEarned: points }, $set: { updatedAt: new Date() } },
-    { upsert: true, new: true },
+    { upsert: true, returnDocument: 'after' },
   ).lean();
 
   return { status: 'awarded', awarded: points, balance: acct?.balance ?? points };

@@ -54,7 +54,7 @@ export async function getOrFetchPostCategory(author: string, permlink: string): 
                 isNsfw: data.is_nsfw,
                 cachedAt: new Date(),
             },
-            { upsert: true, new: true },
+            { upsert: true, returnDocument: 'after' },
         );
         return toResult(updated);
     } catch {

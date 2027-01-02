@@ -98,7 +98,7 @@ export const mongoBlocksStore: BlocksStore = {
         },
         $push: { players: slotToMongo(joiner) },
       },
-      { sort: { createdAt: 1 }, new: true },
+      { sort: { createdAt: 1 }, returnDocument: 'after' },
     ).lean();
     return raw ? fromLean(raw as BlocksMatchMongo) : null;
   },
@@ -166,7 +166,7 @@ export const mongoBlocksStore: BlocksStore = {
           expiresAt: new Date(doc.expiresAt),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     return raw ? fromLean(raw as BlocksMatchMongo) : null;
   },
@@ -190,7 +190,7 @@ export const mongoBlocksStore: BlocksStore = {
           expiresAt: new Date(now + BLOCKS_RESULT_TTL_MS),
         },
       },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
     return raw != null;
   },

@@ -130,7 +130,7 @@ export async function createItem(
     acct = await PointsAccount.findOneAndUpdate(
       { _id: username, balance: { $gte: ITEM_CREATION_FEE } },
       { $inc: { balance: -ITEM_CREATION_FEE } },
-      { new: true },
+      { returnDocument: 'after' },
     ).lean();
   } catch (err: unknown) {
     // The charge itself failed (not just "insufficient balance") — undo the
@@ -223,7 +223,7 @@ export async function buyItem(username: string, itemId: string, purchaseRefKey: 
       const acct = await PointsAccount.findOneAndUpdate(
         { _id: username, balance: { $gte: item.price } },
         { $inc: { balance: -item.price } },
-        { new: true, session },
+        { returnDocument: 'after', session },
       );
       if (!acct) throw new InsufficientBalanceError();
 
@@ -360,7 +360,7 @@ export async function throwItem(
   const unit = await ItemUnit.findOneAndUpdate(
     { _id: unitId, ownerUsername: username, status: 'owned' },
     { $set: { status: 'thrown', thrownAt: new Date() } },
-    { new: true },
+    { returnDocument: 'after' },
   );
   if (!unit) return { status: 'not_found', balance: await currentBalance(username) };
 
@@ -373,7 +373,7 @@ export async function throwItem(
         const acct = await PointsAccount.findOneAndUpdate(
           { _id: username, balance: { $gte: anonFee } },
           { $inc: { balance: -anonFee } },
-          { new: true },
+          { returnDocument: 'after' },
         ).lean();
         if (!acct) {
           // Can't afford the burn — undo the claim entirely, nothing thrown.
