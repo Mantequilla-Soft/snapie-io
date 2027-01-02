@@ -328,6 +328,29 @@ describe('mutedAccountsManager shared blacklists', () => {
     const list = await manager.getMutedList('meno');
     expect(list.has('spambot')).toBe(true);
   });
+
+  it('cancels a non-OK checker body and still uses the other lists', async () => {
+    sharedLists = { [THREESPEAK]: ['ai-agent-hunter'] };
+    const cancel = vi.fn(async () => {});
+    fetchMock.mockImplementationOnce(async () => ({
+      ok: false,
+      status: 503,
+      body: { cancel },
+      json: async () => ({ names: ['should-not-apply'] }),
+    }) as unknown as Response);
+
+    const manager = await freshManager();
+    const list = await manager.getMutedList('meno');
+
+    expect(cancel).toHaveBeenCalled();
+    expect(list.has('spambot')).toBe(true);
+    expect(list.has('personalfoe')).toBe(true);
+    expect(list.has('ai-agent-hunter')).toBe(true);
+    expect(list.has('should-not-apply')).toBe(false);
+    // A non-OK list counts as failed, not as an empty list, so the partial
+    // result is not persisted for the full 24h.
+    expect(localStorage.getItem('hive_muted_accounts_meno')).toBeNull();
+  });
 });
 
 describe('mutedAccountsManager.isMuted', () => {
