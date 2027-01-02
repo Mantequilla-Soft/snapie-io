@@ -97,7 +97,9 @@ describe('next/image dimensions', () => {
 
     const offenders = files.flatMap((f) => offendersIn(f, readFileSync(f, 'utf8')))
     expect(offenders).toEqual([])
-  })
+    // Parses every component in the repo: about 3s under coverage, more on a
+    // busy machine, so the default 5s limit fails at random.
+  }, 30_000)
 
   describe('checker', () => {
     const check = (body: string) => offendersIn('x.tsx', `import NextImage from 'next/image'\n${body}`)
